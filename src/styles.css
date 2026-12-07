@@ -12,3 +12,11 @@ button:disabled{opacity:.48;cursor:not-allowed}input,select,textarea{font:inheri
 
 [hidden]{display:none!important}
 .studio-layout>.control-panel,.studio-layout>.result-panel{min-width:0}
+
+/* Keep account and credit controls anchored while each page scrolls independently. */
+.shell{height:100vh;height:100dvh;min-height:0;overflow:hidden}
+.sidebar{height:100%;min-height:0;overflow:hidden}
+.sidebar>.brand,.sidebar>.workspace-label,.sidebar-bottom{flex-shrink:0}
+.nav-list{flex:1;min-height:0;overflow-y:auto;overscroll-behavior:contain}
+.nav-item{flex-shrink:0}
+.main{height:100%;min-height:0;overflow-y:auto;overscroll-behavior-y:contain}
