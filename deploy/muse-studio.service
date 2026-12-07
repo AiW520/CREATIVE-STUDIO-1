@@ -1,0 +1,23 @@
+[Unit]
+Description=MUSE Creative Studio
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=lichenyi
+Group=lichenyi
+WorkingDirectory=/opt/muse-studio/current
+EnvironmentFile=/opt/muse-studio/.env
+ExecStart=/usr/local/bin/node /opt/muse-studio/current/server.mjs
+Restart=on-failure
+RestartSec=3
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/opt/muse-studio/data
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

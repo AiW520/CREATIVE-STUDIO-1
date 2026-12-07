@@ -1,0 +1,13 @@
+node_modules/
+dist/
+.env
+.env.*
+!.env.example
+*.log
+unpacked_*/
+
+data/
+*.sqlite*
+*.tgz
+*.tar.gz
+.DS_Store
