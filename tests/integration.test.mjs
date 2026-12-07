@@ -12,8 +12,8 @@ import {publicIP,download} from '../lib/media.mjs';
 const png='iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIHWP4z8DwHwAFgAI/ScLbtAAAAABJRU5ErkJggg==';
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 test('persistent accounts, jobs, ledger and isolated assets',async t=>{
- const dir=await mkdtemp(join(tmpdir(),'muse-integration-'));let child,logs='',posts=0,videoPolls=0,editCalls=0;const mock=http.createServer(async(req,res)=>{let raw='';for await(const b of req)raw+=b;let data;try{data=JSON.parse(raw)}catch{}res.setHeader('content-type','application/json');
-  if(req.method==='POST')posts++;
+ const dir=await mkdtemp(join(tmpdir(),'muse-integration-'));let child,logs='',posts=0,videoPolls=0,editCalls=0;const captured=[];const mock=http.createServer(async(req,res)=>{let raw='';for await(const b of req)raw+=b;let data;try{data=JSON.parse(raw)}catch{}res.setHeader('content-type','application/json');
+  if(req.method==='POST'){posts++;captured.push({path:req.url,data,raw});}
   if(req.url==='/v1/images/edits'){editCalls++;assert.match(req.headers['content-type'],/^multipart\/form-data; boundary=/);assert.match(raw,/name="image"; filename=/);return res.end(JSON.stringify({data:[{b64_json:png}]}));}
   if(req.url==='/v1/chat/completions')return res.end(JSON.stringify({choices:[{message:{content:JSON.stringify({summary:'Plan',images:[{title:'first',prompt:'from-agent'}]})}}]}));
   if(req.url==='/v2/video_generation'){assert.equal(data.model,'MiniMax-H3');assert.equal(data.content[0].type,'text');return res.end(JSON.stringify({task_id:'video-test'}));}
@@ -77,6 +77,38 @@ test('persistent accounts, jobs, ledger and isolated assets',async t=>{
   await terminal(alice,replies[0].data.jobs[0].id);assert.equal(posts-before,1);assert.equal((await state(alice)).user.credits,balance-12);
  });
  await t.test('crash during paid request keeps hold without submitting again',async()=>{const r=await submit('delayed');const id=r.data.jobs[0].id;for(let i=0;i<20;i++){if((await request('/jobs/'+id,{cookie:alice})).data.status==='running')break;await sleep(10);}await sleep(40);const before=posts;await stop('SIGKILL');await start();const j=(await request('/jobs/'+id,{cookie:alice})).data;assert.equal(j.status,'uncertain');assert.equal(posts,before);assert.equal((await state(alice)).user.held,12);await request('/admin/jobs/'+id+'/release',{cookie:admin,body:{note:'interrupted test reconciled'}});});
+ await t.test('model options reach JSON and multipart upstreams; invalid requests do not hold credits',async()=>{
+  const config=(await request('/config',{cookie:admin})).data;
+  assert.deepEqual(config.capabilities.image.sizes.map(s=>s.value),['auto','1024x1024','1024x1536','1536x1024']);
+  const apid=(await state(admin)).projects[0].id;
+  const create=(extra)=>request('/jobs',{cookie:admin,key:randomUUID(),body:{projectId:apid,kind:'image',prompt:'capability contract',expectedCost:12,...extra}});
+  for(const size of ['auto','1024x1024','1024x1536','1536x1024']){
+   const r=await create({size});assert.equal(r.status,202);assert.equal((await terminal(admin,r.data.jobs[0].id)).status,'succeeded');
+   assert.equal(captured.at(-1).data.size,size);
+  }
+  const uploaded=(await request('/assets',{cookie:admin,body:{projectId:apid,name:'auto-edit.png',data:png}})).data;
+  let r=await create({size:'auto',assetId:uploaded.id});await terminal(admin,r.data.jobs[0].id);
+  assert.match(captured.at(-1).raw,/name="size"\r\n\r\nauto\r\n/);
+  const video=extra=>create({kind:'video',expectedCost:80,...extra});
+  r=await video({duration:'auto',ratio:'auto',resolution:'auto'});await terminal(admin,r.data.jobs[0].id);
+  assert.deepEqual(Object.fromEntries(['duration','ratio','resolution'].map(k=>[k,captured.at(-1).data[k]])),{duration:5,ratio:'16:9',resolution:'768P'});
+  for(let duration=4;duration<=15;duration++){
+   const ratio=['16:9','9:16','1:1','4:3','3:4','21:9'][(duration-4)%6],resolution=duration%2?'2K':'768P';
+   r=await video({duration,ratio,resolution});assert.equal(r.status,202);await terminal(admin,r.data.jobs[0].id);
+   const wire=captured.at(-1).data;assert.equal(wire.duration,duration);assert.equal(wire.ratio,ratio);assert.equal(wire.resolution,resolution);
+  }
+  r=await video({duration:5,ratio:'16:9'});await terminal(admin,r.data.jobs[0].id);
+  assert.equal(captured.at(-1).data.resolution,'768P');assert.equal(Object.hasOwn(r.data.jobs[0].params,'resolution'),false);
+  const before=await state(admin),calls=posts;
+  for(const invalid of [{size:'512x512'},{size:'256x256'},{size:'1920x1080'},{size:''}])assert.equal((await create(invalid)).status,400);
+  for(const invalid of [{duration:0},{duration:3},{duration:16},{duration:4.5},{duration:null},{ratio:'adaptive'},{ratio:'2:1'},{resolution:'1080P'},{resolution:''}])assert.equal((await video(invalid)).status,400);
+  const after=await state(admin);assert.equal(posts,calls);assert.equal(after.user.held,before.user.held);assert.equal(after.ledger.length,before.ledger.length);
+  const document={nodes:[{id:'p',type:'prompt',x:0,y:0,text:'auto canvas'},{id:'i',type:'image',x:300,y:0,size:'auto'}],edges:[{from:'p',to:'i'}]};
+  const c=(await request('/canvases',{cookie:admin,body:{projectId:apid,name:'Model options',document}})).data;
+  assert.equal(c.document.nodes[1].size,'auto');
+  r=await request('/canvases/'+c.id+'/run',{cookie:admin,key:randomUUID(),body:{version:1,expectedCost:12}});await terminal(admin,r.data.jobs[0].id);assert.equal(captured.at(-1).data.size,'auto');
+  await stop();await start();const persisted=(await request('/jobs/'+r.data.jobs[0].id,{cookie:admin})).data;assert.equal(persisted.params.size,'auto');
+ });
  await t.test('suspension and password rotation revoke sessions',async()=>{const uid=(await state(bob)).user.id;await request('/admin/users/'+uid,{cookie:admin,method:'PATCH',body:{disabled:true}});assert.equal((await request('/state',{cookie:bob})).status,401);assert.equal((await request('/auth/login',{body:{username:'bob',password:'password-for-tests'}})).status,401);await request('/auth/password',{cookie:alice,body:{currentPassword:'password-for-tests',password:'changed-password-123'}});assert.equal((await request('/state',{cookie:alice})).status,401);const r=await request('/auth/login',{body:{username:'alice',password:'changed-password-123'}});assert.equal(r.status,200);await request('/auth/logout',{cookie:r.cookie,body:{}});assert.equal((await request('/state',{cookie:r.cookie})).status,401);});
  }finally{await stop();await new Promise(r=>mock.close(r));await rm(dir,{recursive:true,force:true});}
 });

@@ -7,6 +7,7 @@ import {resolve,join,extname,sep} from 'node:path';
 import {openStore,AppError,check,id,now} from './lib/db.mjs';
 import {saveMedia,discardMedia,IMAGE_LIMIT} from './lib/media.mjs';
 import {createWorker} from './lib/worker.mjs';
+import {modelCapabilities} from './lib/model-capabilities.mjs';
 const scrypt=promisify(scryptCallback),hash=s=>createHash('sha256').update(s).digest('hex');
 const integer=(value,fallback,min,max)=>{const n=Number(value??fallback);if(!Number.isSafeInteger(n)||n<min||n>max)throw new Error('Invalid numeric configuration');return n;};
 const dataDir=resolve(process.env.MUSE_DATA_DIR||'./data');
@@ -40,16 +41,26 @@ function jobInput(uid,b){
  const p=store.owned('projects',uid,b.projectId);check(!p.archived,409,'项目已归档');
  const prompt=string(b.prompt,'提示词',kind==='video'?6000:4000),params={};
  if(kind==='image'){
-  params.size=b.size||'1024x1024';check(['1024x1024','1024x1536','1536x1024'].includes(params.size),400,'图片尺寸不支持');
+  const cap=modelCapabilities(model,'image');check(cap,503,'该图片模型尚未配置尺寸能力');
+  // Keep omitted legacy requests stable for idempotency; new clients send auto explicitly.
+  params.size=b.size??'1024x1024';check(cap.sizes.some(s=>s.value===params.size),400,'当前图片模型不支持该尺寸');
   if(b.assetId){const a=store.owned('assets',uid,b.assetId);check(!a.deleted&&a.mime.startsWith('image/'),400,'参考图不可用');params.assetId=a.id;}
  }
- if(kind==='video'){check(model==='MiniMax-H3',503,'当前视频适配器仅支持 MiniMax-H3');params.duration=Number(b.duration||5);params.ratio=b.ratio||'16:9';check(Number.isInteger(params.duration)&&params.duration>=4&&params.duration<=15&&['16:9','9:16','1:1'].includes(params.ratio),400,'视频参数不支持');}
+ if(kind==='video'){
+  const cap=modelCapabilities(model,'video');check(cap,503,'当前视频模型尚未配置能力');
+  params.duration=b.duration===undefined||b.duration==='auto'?cap.defaults.duration:b.duration;
+  params.ratio=b.ratio===undefined||b.ratio==='auto'?cap.defaults.ratio:b.ratio;
+  check(Number.isInteger(params.duration)&&cap.durations.includes(params.duration),400,'当前视频模型支持 4–15 整数秒');
+  check(cap.ratios.includes(params.ratio),400,'当前文生视频不支持该比例');
+  // Missing resolution is the pre-existing 768P contract; do not alter legacy hashes.
+  if(b.resolution!==undefined){params.resolution=b.resolution==='auto'?cap.defaults.resolution:b.resolution;check(cap.resolutions.includes(params.resolution),400,'当前视频模型不支持该清晰度');}
+ }
  return {kind,model,prompt,params,projectId:p.id,cost:prices[kind]};
 }
 function enqueue(uid,inputs,key,expectedCost){const total=inputs.reduce((s,x)=>s+x.cost,0);check(Number.isInteger(expectedCost)&&expectedCost===total,409,'价格已变化，请刷新后确认任务预算');const jobs=store.enqueue(uid,inputs,key,hash(JSON.stringify(inputs)));worker.pump();return {jobs:jobs.map(j=>safeJob(store.get('SELECT * FROM jobs WHERE id=?',j.id))),cost:total};}
 function validateCanvas(doc){
  check(doc&&Array.isArray(doc.nodes)&&Array.isArray(doc.edges)&&doc.nodes.length<=40&&doc.edges.length<=80,400,'画布最多 40 个节点和 80 条连线');const ids=new Set();
- const nodes=doc.nodes.map(n=>{check(typeof n.id==='string'&&/^[a-zA-Z0-9-]{1,80}$/.test(n.id)&&!ids.has(n.id),400,'节点 ID 无效');ids.add(n.id);check(['prompt','image','asset','output'].includes(n.type),400,'节点类型无效');check(Number.isFinite(n.x)&&Number.isFinite(n.y),400,'节点坐标无效');return {id:n.id,type:n.type,x:Math.max(0,Math.min(3000,n.x)),y:Math.max(0,Math.min(2000,n.y)),text:String(n.text||'').slice(0,4000),assetId:String(n.assetId||'').slice(0,100)};});
+ const nodes=doc.nodes.map(n=>{check(typeof n.id==='string'&&/^[a-zA-Z0-9-]{1,80}$/.test(n.id)&&!ids.has(n.id),400,'节点 ID 无效');ids.add(n.id);check(['prompt','image','asset','output'].includes(n.type),400,'节点类型无效');check(Number.isFinite(n.x)&&Number.isFinite(n.y),400,'节点坐标无效');if(n.type==='image'&&n.size!==undefined)check(modelCapabilities(config.imageModel,'image')?.sizes.some(s=>s.value===n.size),400,'画布图片尺寸不支持');return {id:n.id,type:n.type,...(n.type==='image'&&n.size!==undefined?{size:n.size}:{}),x:Math.max(0,Math.min(3000,n.x)),y:Math.max(0,Math.min(2000,n.y)),text:String(n.text||'').slice(0,4000),assetId:String(n.assetId||'').slice(0,100)};});
  const edgeSet=new Set();const edges=doc.edges.map(e=>{check(ids.has(e.from)&&ids.has(e.to)&&e.from!==e.to,400,'连线无效');const key=e.from+'>'+e.to;check(!edgeSet.has(key),400,'不能重复连线');edgeSet.add(key);return {from:e.from,to:e.to};});
  const visited=new Set(),visiting=new Set();function visit(n){check(!visiting.has(n),400,'画布不能包含循环');if(visited.has(n))return;visiting.add(n);for(const e of edges.filter(e=>e.from===n))visit(e.to);visiting.delete(n);visited.add(n);}for(const n of ids)visit(n);
  return {nodes,edges};
@@ -77,7 +88,7 @@ const server=http.createServer(async(req,res)=>{
    if(path==='/api/auth/password'&&method==='POST'){
     const b=await body(req);const old=store.get('SELECT password_hash FROM users WHERE id=?',uid);check(await verifyPassword(string(b.currentPassword,'原密码',128),old.password_hash),403,'原密码不正确');const next=await passwordHash(string(b.password,'新密码',128,10));store.tx(()=>{store.run('UPDATE users SET password_hash=? WHERE id=?',next,uid);store.run('DELETE FROM sessions WHERE user_id=?',uid);});cookie(res,'',0);return json(res,200,{ok:true});
    }
-   if(path==='/api/config'&&method==='GET')return json(res,200,{provider:'new-api',configured:Boolean(config.baseUrl&&config.apiKey&&config.imageModel),imageModel:config.imageModel,agentModel:config.agentModel,videoModel:config.videoModel,prices,billingMode:'test',storageLimit:config.storageLimit,version:'0.2.0',registration,signupCredits});
+   if(path==='/api/config'&&method==='GET')return json(res,200,{provider:'new-api',configured:Boolean(config.baseUrl&&config.apiKey&&config.imageModel),imageModel:config.imageModel,agentModel:config.agentModel,videoModel:config.videoModel,capabilities:{image:modelCapabilities(config.imageModel,'image'),video:modelCapabilities(config.videoModel,'video')},prices,billingMode:'test',storageLimit:config.storageLimit,version:'0.2.0',registration,signupCredits});
    if(path==='/api/state'&&method==='GET')return json(res,200,snapshot(uid));
    if(path==='/api/projects'&&method==='POST'){const b=await body(req);check(store.get('SELECT count(*) n FROM projects WHERE user_id=?',uid).n<100,400,'最多 100 个项目');const pid=id();store.run('INSERT INTO projects VALUES(?,?,?,?,?)',pid,uid,string(b.name,'项目名称',80),0,now());return json(res,201,store.owned('projects',uid,pid));}
    let match=path.match(/^\/api\/projects\/([^/]+)$/);
@@ -114,7 +125,7 @@ const server=http.createServer(async(req,res)=>{
     if(method==='PATCH'){const b=await body(req),doc=validateCanvas(b.document);check(b.version===c.version,409,'画布已在另一窗口修改，请刷新');const saved=store.run('UPDATE canvases SET document=?,version=version+1,updated_at=? WHERE id=? AND version=?',JSON.stringify(doc),now(),c.id,b.version);check(saved.changes===1,409,'画布已在另一窗口修改，请刷新');return json(res,200,{...store.owned('canvases',uid,c.id),document:doc});}
     if(method==='POST'&&match[2]==='run'){
      const b=await body(req),current=store.owned('canvases',uid,c.id),doc=validateCanvas(JSON.parse(current.document));check(b.version===current.version,409,'请先保存当前画布');const images=doc.nodes.filter(n=>n.type==='image');check(images.length>0&&images.length<=4,400,'运行需要 1–4 个图片节点');
-     const inputs=images.map(n=>{const parents=doc.edges.filter(e=>e.to===n.id).map(e=>doc.nodes.find(x=>x.id===e.from));check(parents.every(p=>['prompt','asset'].includes(p.type)),400,'图片节点仅支持提示词和参考图输入');const prompts=parents.filter(p=>p.type==='prompt');const assets=parents.filter(p=>p.type==='asset');check(prompts.length>0&&assets.length<=1,400,'图片节点需连接提示词，最多一张参考图');const input=jobInput(uid,{kind:'image',projectId:c.project_id,prompt:prompts.map(p=>p.text).join('\n'),assetId:assets[0]?.assetId});input.params.canvasId=c.id;input.params.nodeId=n.id;return input;});
+     const inputs=images.map(n=>{const parents=doc.edges.filter(e=>e.to===n.id).map(e=>doc.nodes.find(x=>x.id===e.from));check(parents.every(p=>['prompt','asset'].includes(p.type)),400,'图片节点仅支持提示词和参考图输入');const prompts=parents.filter(p=>p.type==='prompt');const assets=parents.filter(p=>p.type==='asset');check(prompts.length>0&&assets.length<=1,400,'图片节点需连接提示词，最多一张参考图');const input=jobInput(uid,{kind:'image',projectId:c.project_id,prompt:prompts.map(p=>p.text).join('\n'),size:n.size,assetId:assets[0]?.assetId});input.params.canvasId=c.id;input.params.nodeId=n.id;return input;});
      return json(res,202,enqueue(uid,inputs,keyOf(req),b.expectedCost));
     }
    }

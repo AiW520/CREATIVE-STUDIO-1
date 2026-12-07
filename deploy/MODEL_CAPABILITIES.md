@@ -1,0 +1,33 @@
+# 模型参数与兼容性 · 2026-12-07
+
+本轮覆盖当前接入的 `gpt-image-1` 和 `MiniMax-H3`，不等同于接入模型市场中的全部模型。`gpt-4o-mini` 仅输出策划文本，无图片尺寸或视频秒数。
+
+## 能力来源
+
+- OpenAI Images API / GPT Image 参数契约：<https://platform.openai.com/docs/api-reference/images/create>；官方 SDK 历史类型：<https://github.com/openai/openai-python/blob/v1.99.0/src/openai/types/image_generate_params.py>。GPT Image 的三种固定尺寸及 auto 不与 DALL·E 的 256/512 尺寸混用。当前部署通过兔子网关调用既有 `gpt-image-1` ID，不据此保证 OpenAI 原生端点或其他网关同名模型的可用性。
+- 兔子官方文档：<https://api.tu-zi.com/docs/api/video-minimax>，通过文档 MCP 读取，版本更新日 2026-11-17；对应厂商入口 <https://platform.minimax.io/docs/api-reference/video-generation-v2-create>。
+- 兔子通用图像协议 <https://api.tu-zi.com/docs/api/reference-relay-image-generation> 明确通用枚举不能作为所有模型的能力；每个模型必须单独定义。
+
+| 模型与场景 | 前端可选项 | 自动的实际含义 |
+| --- | --- | --- |
+| gpt-image-1 文生图 / 参考图编辑 | auto、1024×1024、1024×1536、1536×1024 | 原样传 size=auto，由上游模型选择 |
+| MiniMax-H3 文生视频比例 | 16:9、9:16、1:1、4:3、3:4、21:9 | UI 标明默认16:9，服务端解析为16:9；不传adaptive |
+| MiniMax-H3 时长 | 4至15每个整数秒 | UI 标明默认5秒，服务端解析为5 |
+| MiniMax-H3 清晰度 | 768P、2K | UI 标明默认768P，服务端解析为768P |
+
+H3 的 adaptive 用于有参考素材的场景；当前应用是纯文字视频生成，不开放与该场景冲突的选项。768P/2K是请求档位，不承诺输出文件精确像素或时长。测试积分仍按任务收费，不表示不同参数的真实上游成本相同。
+
+## 字段补齐与历史数据
+
+- 新增 `/api/config.capabilities` 只包含非敏感静态选项；UI 和提交校验使用相同模型能力定义 `lib/model-capabilities.mjs`。
+- `jobs.params.resolution` 是已有 JSON 列的可选键；旧任务缺失时，worker 与详情显示均补齐为原契约768P。新UI显式发送所选值。没有新增 SQL 列，schema仍为2，不需DDL迁移。
+- 旧请求不传 resolution 时仍不向持久化 params 写入该键；图片请求不传 size 时保留原1024×1024。这样旧幂等键对应的规范化请求及哈希不会因新增默认字段而改变；不批量改写旧任务、账本或幂等哈希。
+- 画布图片节点新增可选 size 键。旧节点缺失时，显示/执行按原1024×1024；新节点和新模板显式使用auto。保存时校验尺寸，运行时传给图片任务。旧画布读取无需破坏性改写。
+- 新草稿默认auto；已存在的手动选项继续保留。旧草稿缺失resolution时补齐auto。
+- 前后端需要作为同一release发布；不要把新前端单独放到旧后端。回滚到不支持2K/新比例的旧版本前，停止创建新任务并排空新参数的排队/运行任务，避免旧worker按768P处理2K请求；已提交的未知结果不能重新生成。
+
+## 验证范围
+
+21项自动测试通过。新增参数矩阵覆盖：4种图片尺寸，multipart编辑auto，全部12个视频秒数、6种比例、两种清晰度、自动值展开、旧视频默认、非法值在冻结前拒绝、画布auto保存/执行、重启持久化。
+
+上述验证采用隔离mock上游，证明应用校验、持久化与请求序列化；新增auto、2K及其他比例未重新消费真实上游额度完成出片，不标记为真实生成验收通过。原有真实验收及待核对任务见VALIDATION.md。
