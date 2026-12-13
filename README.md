@@ -4,6 +4,8 @@ MUSE Studio 0.2 · 前后端一体的 AI 创作平台。
 
 独立的 AI 创作工作区。浏览器只访问 MUSE，Tuzi API 密钥保存在服务端。测试积分不是人民币，不接入收款。
 
+[查看创作样片与参考素材](docs/samples/README.md) · GPT Image 2 图片、MiniMax-H3 和 Seedance 2.5 视频。
+
 ## 运行
 
 Node.js 22.13+（内置 SQLite）、npm。

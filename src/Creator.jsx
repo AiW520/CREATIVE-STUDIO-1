@@ -1,5 +1,5 @@
 import React,{useEffect,useRef,useState} from 'react';
-import {ArrowUpRight,ArrowLeft,ArrowRight,ImagePlus,Image as ImageIcon,Video,Package,Plus,X,Download,Sparkles,LoaderCircle,Check,SlidersHorizontal,RotateCcw} from 'lucide-react';
+import {Scan,ArrowUpRight,ArrowLeft,ArrowRight,ImagePlus,Image as ImageIcon,Video,Package,Plus,X,Download,Sparkles,LoaderCircle,Check,SlidersHorizontal,RotateCcw} from 'lucide-react';
 import './creator.css';
 
 const statusText={blocked:'等待上游结果',stale:'待更新',queued:'排队中',running:'正在创作',succeeded:'已完成',failed:'生成失败 · 积分已退回',cancelled:'已取消',uncertain:'待核对 · 积分冻结中'};
@@ -17,6 +17,20 @@ export function useDraft(key){
 }
 export function CreatorHeading({title,subtitle,children}){return <header className="creator-heading"><div><h1>{title}<span className="creator-dot"/></h1><p>{subtitle}</p></div>{children}</header>}
 function Choices({label,value,onChange,options}){return <fieldset className="creator-choices"><legend>{label}</legend><div>{options.map(([v,name,shape,detail])=><button type="button" key={v} aria-pressed={value===v} className={value===v?'chosen':''} onClick={()=>onChange(v)}>{shape&&<i style={{aspectRatio:shape}}/>}<span>{name}{detail&&<small>{detail}</small>}</span></button>)}</div></fieldset>}
+function ImageSizes({sizes,value,onChange}){
+ if(sizes.length<=4)return <Choices label="画面比例" value={value} onChange={onChange} options={sizes.map(s=>[s.value,s.label,s.shape,s.detail])}/>;
+ const current=sizes.find(s=>s.value===value);
+ return <fieldset className="creator-choices image-sizes">
+  <legend>画面比例<output aria-live="polite">{current?.detail}</output></legend>
+  <div>{sizes.map(({value:v,label,shape,detail})=>{
+   const [w,h]=label.split(':').map(Number);
+   return <button key={v} type="button" title={label+' · '+detail} aria-pressed={value===v} onClick={()=>onChange(v)}>
+    <span aria-hidden="true">{shape?<i style={{aspectRatio:shape,height:18*Math.min(1,h/w)}}/>:<Scan size={18}/>}</span>
+    {label}
+   </button>;
+  })}</div>
+ </fieldset>;
+}
 function ReferencePicker({assets,value,onChange,upload,required=false,busy}){
  const [open,setOpen]=useState(false);const file=useRef(null);const chosen=assets.find(a=>a.id===value);const images=assets.filter(a=>a.mime.startsWith('image/'));
  async function choose(f){if(!f||busy)return;try{const a=await upload(f);if(a)onChange(a.id);}catch{}}
@@ -35,7 +49,9 @@ export default function Creator(ctx){
  const {mode,pid,state,config,jobs,assets,reference,setReference,setActive,pending,act,action,notify,api,uid,confirmAction}=ctx;
  const product=mode==='商品工作室',kind=mode==='AI 视频'?'video':'image';const info=pageInfo[mode],Icon=info.icon;
  const capability=config.capabilities?.[kind];
- const storageKey=`muse:creator:${state.user.id}:${pid}:${mode}`;const [draft,patch]=useDraft(storageKey);const {text,size,asset,duration,ratio,resolution,scenes}=draft;
+ const storageKey=`muse:creator:${state.user.id}:${pid}:${mode}`;const [draft,patch]=useDraft(storageKey);const {text,asset,duration,ratio,resolution,scenes}=draft;
+ const sizes=kind==='image'?capability?.sizes||[]:[];
+ const size=kind==='image'&&!sizes.some(s=>s.value===draft.size)?capability?.defaultSize||'auto':draft.size;
  const [selected,setSelected]=useState(''),[filter,setFilter]=useState('all');const promptRef=useRef(null);const requestKey=useRef(null),submitting=useRef(false);
  useEffect(()=>{if(reference){patch({asset:reference});setReference('');}},[reference]);
  const list=jobs.filter(j=>j.kind===kind&&(!product||j.prompt.startsWith('商品要求：')&&j.prompt.includes('\n场景：'))&&(filter!=='done'||j.status==='succeeded'));
@@ -64,7 +80,7 @@ export default function Creator(ctx){
  {!!info.examples.length&&<div className="inspiration"><span>试试</span>{info.examples.map(([label,value])=><button type="button" key={label} onClick={()=>example(value)}>{label}<ArrowUpRight size={11}/></button>)}</div>}
  {!product&&(kind==='image'||model==='MiniMax-H3')&&<ReferencePicker assets={assets} value={asset} onChange={asset=>patch({asset})} upload={ctx.upload} busy={pending>0}/>}
  {product&&<section className="scene-editor"><div className="creator-label"><span>场景<small>{scenes.length} / 4</small></span>{scenes.length<4&&<button type="button" className="quiet-button" onClick={()=>patch({scenes:[...scenes,'']})}><Plus size={13}/>添加场景</button>}</div>{scenes.map((scene,i)=><div className="scene-input" key={i}><span>{String(i+1).padStart(2,'0')}</span><textarea aria-label={`场景 ${i+1}`} required maxLength={1000} value={scene} placeholder="描述背景、光线和构图…" onChange={e=>patch({scenes:scenes.map((s,n)=>n===i?e.target.value:s)})}/><button type="button" aria-label={`删除场景 ${i+1}`} disabled={scenes.length===1} onClick={()=>patch({scenes:scenes.filter((_,n)=>n!==i)})}><X size={14}/></button></div>)}<small>{tooLong?'商品描述与单个场景合计过长，请精简至 4000 字以内。':'生成后请核对商品外形与标识。'}</small></section>}
- {kind==='image'&&<Choices label="画面比例" value={size} onChange={size=>patch({size})} options={(capability?.sizes||[]).map(s=>[s.value,s.label,s.shape,s.detail])}/>}
+ {kind==='image'&&<ImageSizes sizes={sizes} value={size} onChange={size=>patch({size})}/>}
  {kind==='video'&&<><Choices label="画面比例" value={ratio} onChange={ratio=>patch({ratio})} options={[["auto","自动",null,`默认 ${capability?.defaults.ratio||'16:9'}`],...(capability?.ratios||[]).map(r=>[r,r,r.replace(':','/')])]}/>
  <div className="video-settings-grid"><label>视频时长<select aria-label="视频时长" value={duration} onChange={e=>patch({duration:e.target.value==='auto'?'auto':Number(e.target.value)})}><option value="auto">自动 · {capability?.defaults.duration||5} 秒</option>{capability?.durations.map(n=><option key={n} value={n}>{n} 秒</option>)}</select></label><label>清晰度<select aria-label="视频清晰度" value={resolution} onChange={e=>patch({resolution:e.target.value})}><option value="auto">自动 · {capability?.defaults.resolution||'768P'}</option>{capability?.resolutions.map(r=><option key={r} value={r}>{r}</option>)}</select></label></div><p className="creator-option-note">自动采用标注的默认参数，实际成片以上游返回为准。</p></>}
 

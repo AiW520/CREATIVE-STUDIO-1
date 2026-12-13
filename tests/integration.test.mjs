@@ -7,6 +7,7 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {once} from 'node:events';
 import {randomUUID} from 'node:crypto';
+import {directorMessages} from '../lib/studio-worker.mjs';
 import {openStore} from '../lib/db.mjs';
 import {publicIP,download} from '../lib/media.mjs';
 const png='iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIHWP4z8DwHwAFgAI/ScLbtAAAAABJRU5ErkJggg==';
@@ -26,7 +27,7 @@ test('persistent accounts, jobs, ledger and isolated assets',async t=>{
   res.end(JSON.stringify({data:[{b64_json:png}]}));
  });mock.listen(0,'127.0.0.1');await once(mock,'listening');const upstream=mock.address().port;
  const portServer=http.createServer();portServer.listen(0,'127.0.0.1');await once(portServer,'listening');const port=portServer.address().port;await new Promise(r=>portServer.close(r));const base='http://127.0.0.1:'+port;
- async function start(){child=spawn(process.execPath,['server.mjs'],{env:{...process.env,MUSE_DATA_DIR:dir,MUSE_API_PORT:String(port),MUSE_BIND:'127.0.0.1',MUSE_ADMIN_USER:'admin',MUSE_ADMIN_PASSWORD:'test-admin-password',MUSE_INITIAL_CREDITS:'1000',MUSE_SIGNUP_CREDITS:'100',MUSE_SIGNUP_PER_IP_DAY:'20',MUSE_NEW_API_BASE_URL:'http://127.0.0.1:'+upstream,MUSE_NEW_API_KEY:'fake-test-key',MUSE_IMAGE_MODEL:'gpt-image-1',MUSE_AGENT_MODEL:'gpt-4o-mini',MUSE_VIDEO_MODEL:'MiniMax-H3',MUSE_POLL_INTERVAL_MS:'10',MUSE_POLL_DEADLINE_MS:'3000',MUSE_UPSTREAM_TIMEOUT_MS:'1000'}});child.stderr.on('data',b=>logs+=b);child.stdout.on('data',b=>logs+=b);for(let i=0;i<100;i++){try{if((await fetch(base+'/healthz')).ok)return;}catch{}if(child.exitCode!==null)throw new Error(logs);await sleep(30);}throw new Error('startup timeout '+logs);}
+ async function start(imageModel='gpt-image-1'){child=spawn(process.execPath,['server.mjs'],{env:{...process.env,MUSE_DATA_DIR:dir,MUSE_API_PORT:String(port),MUSE_BIND:'127.0.0.1',MUSE_ADMIN_USER:'admin',MUSE_ADMIN_PASSWORD:'test-admin-password',MUSE_INITIAL_CREDITS:'1000',MUSE_SIGNUP_CREDITS:'100',MUSE_SIGNUP_PER_IP_DAY:'20',MUSE_NEW_API_BASE_URL:'http://127.0.0.1:'+upstream,MUSE_NEW_API_KEY:'fake-test-key',MUSE_IMAGE_MODEL:imageModel,MUSE_AGENT_MODEL:'gpt-4o-mini',MUSE_VIDEO_MODEL:'MiniMax-H3',MUSE_POLL_INTERVAL_MS:'10',MUSE_POLL_DEADLINE_MS:'3000',MUSE_UPSTREAM_TIMEOUT_MS:'1000'}});child.stderr.on('data',b=>logs+=b);child.stdout.on('data',b=>logs+=b);for(let i=0;i<100;i++){try{if((await fetch(base+'/healthz')).ok)return;}catch{}if(child.exitCode!==null)throw new Error(logs);await sleep(30);}throw new Error('startup timeout '+logs);}
  async function stop(signal='SIGTERM'){if(!child||child.exitCode!==null)return;child.kill(signal);await once(child,'exit');}
  async function request(path,{body,cookie,method=body===undefined?'GET':'POST',key,security=true}={}){const r=await fetch(base+'/api'+path,{method,headers:{'content-type':'application/json',...(security?{'X-Muse-Request':'1'}:{}),...(cookie?{cookie}:{}),...(key?{'Idempotency-Key':key}:{})},body:body===undefined?undefined:JSON.stringify(body)});const data=r.headers.get('content-type')?.includes('json')?await r.json():Buffer.from(await r.arrayBuffer());return {status:r.status,data,cookie:r.headers.get('set-cookie')?.split(';')[0]};}
  const register=async username=>{const r=await request('/auth/register',{body:{username,password:'password-for-tests'}});assert.equal(r.status,201,JSON.stringify(r.data));return r.cookie;};
@@ -129,6 +130,40 @@ test('persistent accounts, jobs, ledger and isolated assets',async t=>{
   assert.equal(c.document.nodes[1].size,'auto');
   r=await request('/canvases/'+c.id+'/run',{cookie:admin,key:randomUUID(),body:{version:1,expectedCost:12}});await terminal(admin,r.data.jobs[0].id);assert.equal(captured.at(-1).data.size,'auto');
   await stop();await start();const persisted=(await request('/jobs/'+r.data.jobs[0].id,{cookie:admin})).data;assert.equal(persisted.params.size,'auto');
+ });
+ await t.test('GPT Image 2 presets match director, generations, edits and canvas jobs',async()=>{
+  await stop();await start('gpt-image-2');
+  const {capabilities}= (await request('/config',{cookie:admin})).data;
+  const sizes=capabilities.image.sizes;
+  assert.deepEqual(sizes.map(s=>s.label),['自动','1:1','16:9','9:16','3:2','2:3','4:3','3:4','5:4','4:5','21:9','9:21']);
+  const projectId=(await state(admin)).projects[0].id;
+  const submitImage=extra=>request('/jobs',{cookie:admin,key:randomUUID(),body:{kind:'image',projectId,prompt:'landscape',expectedCost:12,...extra}});
+  const system=directorMessages({prompt:'portrait'},{},'gpt-image-2')[0].content;
+  assert.ok(!directorMessages({prompt:'portrait'},{},'gpt-image-1')[0].content.includes('864x1536'));
+  for(const {label,value} of sizes){
+   assert.ok(system.includes(label+'='+value));
+   if(value!=='auto'){
+    const [w,h]=value.split('x').map(Number),[x,y]=label.split(':').map(Number);
+    assert.equal(w*y,h*x);assert.ok(!(w%16||h%16)&&w*h>=655360&&w*h<=8294400&&Math.max(w,h)<3840);
+   }
+   const r=await submitImage({size:value});
+   assert.equal(r.status,202);
+   const job=await terminal(admin,r.data.jobs[0].id);
+   assert.equal(job.status,'succeeded');assert.equal(job.params.size,value);
+   assert.equal(captured.at(-1).data.size,value);
+  }
+  const uploaded=(await request('/assets',{cookie:admin,body:{projectId,name:'edit.png',data:png}})).data;
+  const edit=await submitImage({assetId:uploaded.id,size:'864x1536'});
+  assert.equal((await terminal(admin,edit.data.jobs[0].id)).status,'succeeded');
+  assert.match(captured.at(-1).raw,/name="size"\r\n\r\n864x1536\r\n/);
+  const document={nodes:[{id:'p',type:'prompt',x:0,y:0,text:'panorama'},{id:'i',type:'image',x:300,y:0,size:'1792x768'}],edges:[{from:'p',to:'i'}]};
+  const canvas=await request('/canvases',{cookie:admin,body:{projectId,name:'Panorama',document}});
+  const run=await request('/canvases/'+canvas.data.id+'/run',{cookie:admin,key:randomUUID(),body:{version:1,expectedCost:12}});
+  assert.equal((await terminal(admin,run.data.jobs[0].id)).status,'succeeded');
+  assert.equal(captured.at(-1).data.size,'1792x768');
+  const before=await state(admin);
+  assert.equal((await submitImage({size:'16:9'})).status,400);
+  assert.equal((await state(admin)).ledger.length,before.ledger.length);
  });
  await t.test('suspension and password rotation revoke sessions',async()=>{const uid=(await state(bob)).user.id;await request('/admin/users/'+uid,{cookie:admin,method:'PATCH',body:{disabled:true}});assert.equal((await request('/state',{cookie:bob})).status,401);assert.equal((await request('/auth/login',{body:{username:'bob',password:'password-for-tests'}})).status,401);await request('/auth/password',{cookie:alice,body:{currentPassword:'password-for-tests',password:'changed-password-123'}});assert.equal((await request('/state',{cookie:alice})).status,401);const r=await request('/auth/login',{body:{username:'alice',password:'changed-password-123'}});assert.equal(r.status,200);await request('/auth/logout',{cookie:r.cookie,body:{}});assert.equal((await request('/state',{cookie:r.cookie})).status,401);});
  }finally{await stop();await new Promise(r=>mock.close(r));await rm(dir,{recursive:true,force:true});}
