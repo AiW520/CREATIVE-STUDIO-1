@@ -1,0 +1,12 @@
+{
+  "compilerOptions": {
+    "allowJs": true,
+    "checkJs": true,
+    "module": "nodenext",
+    "target": "es2023",
+    "types": ["node", "react", "vite/client"],
+    "jsx": "react-jsx",
+    "strict": false
+  },
+  "include": ["lib/**/*.mjs", "server.mjs", "src/**/*.jsx"]
+}

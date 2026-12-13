@@ -1,0 +1,265 @@
+.shell{--edge:#352e44;--soft:#bdb2d0;--highlight:#d2bdff}
+.shell:not(.canvas-mode) .topbar{height:60px;gap:14px;padding-inline:clamp(14px,2.5vw,36px);background:var(--studio-bg)}
+.shell .top-actions{margin-left:auto;min-width:0;gap:7px}
+.shell .top-actions select{min-width:0}
+.shell .icon-btn{width:32px;height:32px;display:grid;place-items:center;border-radius:9px;flex:none}
+.shell .icon-btn:hover{background:var(--studio-raised)}
+.shell .nav-group{margin:20px 12px 8px;font-size:11px;color:#998eae;letter-spacing:.1em}
+.shell .nav-list{scrollbar-width:thin;scrollbar-color:#56456f transparent}
+.shell.canvas-nav-compact .nav-group{font-size:0;margin:10px 7px;border-top:1px solid var(--edge)}
+.shell:not(.canvas-mode,.studio-home) .content{padding:28px clamp(16px,3vw,46px) 0;max-width:1520px}
+.shell .page-title,.agent-title,.shell .creator-heading{display:flex;align-items:center;justify-content:space-between;gap:14px;margin:0 0 24px}
+.shell .page-title h1,.agent-title h1,.shell .creator-heading h1{font-size:26px;margin:0 0 6px;line-height:1.3;letter-spacing:0;font-weight:650}
+.agent-title p,.shell .page-title p,.shell .creator-heading p{font-size:13px;color:var(--soft);line-height:1.7;margin:0}
+.agent-title button{flex:none}
+.agent-grid{display:grid;grid-template-columns:minmax(0,1fr) minmax(215px,24%);gap:24px;align-items:start}
+.agent-center{min-width:0}
+.agent-hero{background:linear-gradient(90deg,#150d2ba8,transparent),linear-gradient(0deg,#120f1cb8,transparent),url('/studio/night-sky.jpg') center 51%/cover;border:1px solid #665483;border-radius:18px;padding:clamp(20px,3vw,40px)}
+.agent-intro,.agent-row,.agent-row button,.agent-hero form>div,.agent-hero button,.agent-rail h3,.agent-rail button.rail-link,.ledger-heading{display:flex;align-items:center;gap:9px}
+.agent-intro{color:#eee1ff;font-size:13px;font-weight:550}
+.agent-hero h2{font-size:clamp(26px,2.8vw,40px);letter-spacing:.01em;margin:12px 0 26px}
+.agent-hero form{background:#15121df2;border:1px solid #b5a1e382;box-shadow:0 12px 32px #0d051f45;backdrop-filter:blur(20px);border-radius:13px;padding:15px}
+.agent-hero form:focus-within{border-color:#d7bdff;box-shadow:0 0 0 3px #c6adff2b}
+.shell .agent-hero form textarea{background:transparent;outline:none;border:0;display:block;resize:vertical;width:100%;min-height:84px;max-height:300px;font-size:14px;line-height:1.7;padding:0 3px 10px}
+.agent-hero form>div,.agent-row,.ledger-heading{justify-content:space-between;font-size:12px;color:var(--soft);flex-wrap:wrap}
+.agent-hero button,.agent-row button,.agent-rail button,.settings-tabs button{font:inherit;cursor:pointer;border:0;border-radius:9px}
+.agent-hero button{color:#211537;background:var(--studio-accent);font-size:13px;font-weight:600;padding:10px 15px}
+.agent-hero button:disabled{cursor:default;opacity:.72}
+.agent-rail,.agent-result{padding:21px;border:1px solid var(--edge);background:#191620;border-radius:16px}
+.agent-rail h3{font-size:14px;margin:0 0 10px}
+.agent-rail h3:not(:first-child){margin-top:24px;padding-top:22px;border-top:1px solid var(--edge)}
+.agent-rail p,.agent-result p,.agent-result small{font-size:13px;line-height:1.75;color:var(--soft);overflow-wrap:anywhere}
+.agent-rail button{display:block;width:100%;padding:11px;text-align:left;background:transparent;color:inherit}
+.agent-rail button:hover,.agent-rail button[aria-pressed=true]{background:var(--studio-selection)}
+.agent-rail button strong,.agent-rail small{display:block;font-size:13px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.agent-rail small{color:var(--soft);font-size:11px;margin-top:6px}
+.agent-rail button.rail-link{background:var(--studio-raised);color:var(--highlight);justify-content:space-between;font-size:13px}
+.agent-result{margin-top:20px}
+.agent-row strong{font-size:17px;color:var(--studio-text)}
+.agent-row button{color:var(--highlight);background:transparent}
+.agent-result label{font-weight:600;font-size:14px;margin:18px 0}
+.agent-result textarea{display:block;width:100%;border:1px solid var(--edge);border-radius:9px;margin-top:9px;resize:vertical;line-height:1.7;font-size:13px;font-weight:400;padding:12px}
+.agent-result .generate-btn{width:auto;padding:0 14px;margin:0}
+.agent-result small{display:block;margin-top:12px}
+.shell .creator-page .creator-output,.shell .creator-page .creator-session,.shell .creator-page .creation-filmstrip,.shell .creator-page .quiet-button{background:transparent}
+.shell .creator-page .creator-dot{display:none}
+.shell .creator-page :is(.subtle,.creator-session,.creator-label small,.creator-option-note,.scene-editor>small,.scene-input>span,.scene-input button,.composer-submit>div,.reference-drop small,.reference-library p,.preview-description p,.inspiration>span,.creator-settings,.creator-choices button small,.prompt-editor>span){color:var(--soft);font-size:11px}
+.shell .creator-page :is(.composer-submit strong,.creator-choices legend,.reference-drop span,.prompt-label,.video-settings-grid label,.creator-empty h2){color:var(--studio-text)}
+.shell .creator-page :is(.quiet-button,.reference-drop,.creator-empty>span,.composer-submit strong,.filmstrip-heading button){color:var(--highlight)}
+.shell .creator-page .creator-session>span{background:#96dbc7}
+.shell .creator-page :is(.prompt-editor,.reference-selected,.reference-library button,.reference-drop,.scene-input){background:var(--studio-input);border-color:var(--studio-border)}
+.shell .creator-page .prompt-editor:focus-within,.shell .creator-page .scene-input:focus-within{border-color:var(--studio-accent);box-shadow:0 0 0 3px #ac79ff21}
+.shell .creator-page :is(.prompt-editor,.scene-input) textarea{outline:none;background:transparent;min-width:0}
+.shell .creator-page .prompt-editor textarea{min-height:115px;line-height:1.7;font-size:14px}
+.shell .creator-page .scene-input textarea{font-size:13px}
+.shell .creator-page :is(.composer-submit,.preview-description,.filmstrip-heading button){border-color:var(--edge)}
+.shell .creator-page .output-tabs{gap:4px}
+.shell .creator-page .output-tabs button,.settings-tabs button{padding:8px 13px;border-radius:8px;font-size:13px;background:transparent;color:var(--soft)}
+.shell .creator-page .output-tabs button.active,.settings-tabs button[aria-pressed=true]{background:var(--studio-selection);color:#efe6ff;border:0}
+.shell .creator-page .creator-empty{min-height:430px;text-align:center;padding:25px;background:linear-gradient(#1712277a,#100d1be8),url('/studio/landscape.jpg') center/cover;border:1px solid #473859}
+.shell .creator-page .creator-empty :is(p,span){color:#dfd8f2}
+.shell .creator-page .empty-art{transform:none;filter:none;box-shadow:none;border:1px solid #c6adff73;height:76px;width:76px;border-radius:23px;background:#302445bd;color:#e2d6ff}
+.shell .empty-spark{background:#5f448b}
+.shell .creator-page .preview-stage{min-height:320px;background:#0c0a11}
+.shell .creator-page .preview-media{padding:0}
+.shell .creator-page .preview-media :is(img,video){max-height:60dvh}
+.shell .creator-page .preview-caption{flex-wrap:wrap}
+.shell .creator-page .creation-status{color:var(--highlight);font-size:12px}
+.shell .creator-page .creation-status.succeeded{color:#97ddca}
+.shell .creator-page .creation-status.failed{color:#ffb0bd}
+.shell .creator-page .filmstrip-items{position:relative;scrollbar-width:thin;scrollbar-color:#59446f transparent}
+.shell .creator-page .filmstrip-items button.selected{box-shadow:0 0 0 1px #ceafff}
+.shell .filmstrip-items video{width:100%;height:100%;object-fit:cover}
+.shell .filmstrip-items span{background:#100c1dbd;font-size:10px}
+.shell :is(.secondary-btn,.asset-toolbar select,.asset-toolbar input,.settings-tabs button){transition:background .15s,border-color .15s}
+.shell :is(.secondary-btn,.settings-tabs button):hover{background:#382d4b}
+.shell .asset-toolbar{gap:10px;align-items:center;margin-bottom:22px}
+.shell .asset-toolbar :is(input,select){font-size:13px;min-width:0;height:38px}
+.shell .asset-toolbar input{flex:1 1 180px}
+.shell .asset-toolbar .upload-media{background:var(--studio-accent);color:var(--studio-accent-text)}
+.shell .asset-grid{grid-template-columns:repeat(auto-fill,minmax(min(260px,100%),1fr));gap:18px}
+.shell .asset-card{min-width:0}
+.shell .asset-card>:is(img,video),.shell .trash-preview,.shell .job-media>:is(img,video){display:block;background:#0e0c12}
+.shell .asset-card>:is(img,video),.shell .trash-preview{height:auto;aspect-ratio:16/10;object-fit:contain}
+.shell .asset-body h3{margin:0 0 6px}
+.shell .asset-body small,.shell .job small{font-size:12px}
+.shell .asset-body .actions .secondary-btn{padding:0 9px}
+.shell .task-list .job{padding:18px 20px}
+.shell .task-list .task-row strong{font-size:14px;line-height:1.7}
+.shell .task-status{padding:5px 9px;border-radius:6px;font-size:11px}
+.shell .task-error{font-size:12px;overflow-wrap:anywhere}
+.shell .task-list .job-media{display:flex;align-items:center;gap:18px;flex-wrap:wrap}
+.shell .job-media>:is(img,video){width:min(320px,100%);max-height:210px}
+.shell .job .actions:empty{display:none}
+.shell .stats>div:first-child{background:linear-gradient(110deg,#342055ed,#2f1d4e75),url('/studio/night-sky.jpg') center/cover}
+.shell .stats>div{min-width:0}
+.shell .stats strong{font-variant-numeric:tabular-nums}
+.shell .panel h2{margin:0;font-size:18px}
+.shell .panel .actions{margin-top:0;align-items:center}
+.shell .ledger-heading{margin:28px 0 12px;color:var(--studio-text)}
+.shell .ledger-heading select,.shell .settings-form input{font-size:13px}
+.shell .panel .ledger-table tbody tr td.amount-capture{color:#ffb3cd}
+.shell .panel .ledger-table tbody tr td.amount-grant{color:#98dcba}
+.shell .table-wrap{scrollbar-width:thin;margin:14px 0;scrollbar-color:#614d7c transparent}
+.shell .settings-tabs{display:flex;gap:6px;flex-wrap:wrap}
+.shell .settings-form{max-width:580px}
+.shell footer{margin-top:36px}
+.shell .toast{pointer-events:none}
+@media(max-width:1080px){
+ .shell:not(.canvas-nav-compact) .sidebar{width:170px;padding-inline:10px}
+ .agent-grid{gap:16px;grid-template-columns:minmax(0,1fr) 205px}
+ .agent-rail{padding:16px}
+}
+@media(max-width:900px){
+ .agent-grid{grid-template-columns:1fr}
+ .agent-hero{min-width:0}
+ .agent-rail{min-width:0}
+}
+@media(max-width:720px){
+ .shell:not(.canvas-nav-compact) .sidebar{width:56px;padding-inline:6px}
+ .shell .nav-group{font-size:0;margin:7px;border-top:1px solid var(--edge)}
+ .shell .crumb,.shell .creator-session{display:none}
+ .shell:not(.canvas-mode) .topbar{height:52px;gap:2px;padding:0 6px}
+ .shell .top-actions{gap:2px}
+ .shell:not(.canvas-mode,.studio-home) .content{padding:18px 12px 0}
+ .shell .page-title,.agent-title{align-items:start;flex-wrap:wrap;margin-bottom:15px}
+ .shell .page-title h1,.agent-title h1,.shell .creator-heading h1{font-size:22px}
+ .agent-hero{padding:15px}
+ .agent-hero h2{font-size:22px;margin:12px 0 20px}
+ .agent-hero form{padding:10px}
+ .agent-hero form>div{font-size:11px}
+ .agent-hero button{padding:9px}
+ .shell .stats{grid-template-columns:repeat(3,minmax(0,1fr));gap:6px}
+ .shell .stats>div{padding:12px 8px;gap:6px}
+ .shell .stats strong{font-size:clamp(16px,5vw,24px);overflow-wrap:anywhere}
+ .shell .stats span{font-size:11px}
+ .shell .panel{padding:15px;overflow-wrap:anywhere}
+ .shell .task-list .job{padding:14px}
+ .shell .settings-tabs button{font-size:12px;padding:8px}
+ .shell .creator-page .creator-empty{min-height:300px}
+}
+@media(prefers-reduced-motion:no-preference){
+ .agent-hero,.agent-result,.shell .asset-card{animation:studio-enter .25s ease-out}
+ @keyframes studio-enter{from{opacity:.6;transform:translateY(5px)}}
+}
+
+.skill-library{margin-top:26px;container-type:inline-size}
+.skill-head,.skill-more,.skill-card strong,.skill-tools,.skill-tools>div,.skill-tools label,.skill-submit{display:flex;gap:8px;align-items:center}
+.skill-head,.skill-card strong,.skill-submit{justify-content:space-between}
+.shell .skill-head h2{font-size:19px;margin:0;letter-spacing:0}
+.skill-head{margin:0 0 14px}
+.skill-library button{cursor:pointer;border:none;background:none;font:inherit;color:inherit;padding:0}
+.skill-library .skill-more{color:var(--highlight);font-size:13px;padding:8px 0}
+.skill-more[aria-expanded=true] svg{transform:rotate(180deg)}
+.skill-library .skill-grid{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:12px}
+.skill-library .skill-card{position:relative;isolation:isolate;overflow:hidden;background:#241d33;min-height:132px;display:flex;flex-direction:column;align-items:stretch;justify-content:flex-end;text-align:left;padding:15px;border:1px solid #473958;border-radius:13px;transition:border-color .2s}
+.skill-card img,.skill-card::after{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;z-index:-2}
+.skill-card img{object-position:50% 24%}
+.skill-card::after{content:'';z-index:-1;background:linear-gradient(180deg,#1e123008 12%,#150d24b3 55%,#140e20fa 94%)}
+.skill-card strong{font-size:14px;line-height:1.5;color:white}
+.skill-card svg{flex:none}
+.skill-card small,.skill-card span{font-size:12px;color:#e1d9ee;margin-top:5px;line-height:1.6}
+.skill-library .skill-card:hover{border-color:var(--studio-accent)}
+.skill-card:hover::after{background:linear-gradient(180deg,transparent,#26183fc9 57%,#201636)}
+.skill-tools,.skill-tools>div,.skill-submit{flex-wrap:wrap}
+.skill-tools{margin:0 0 16px;gap:12px}
+.skill-tools label{border:1px solid var(--edge);border-radius:9px;padding:0 10px;color:var(--soft);min-width:0}
+.shell .skill-tools input[type=search]{padding:10px 0;margin:0;border:0;font-size:13px;width:155px;background:transparent}
+.skill-tools>div{gap:4px}
+.skill-tools button{padding:8px 10px;border-radius:8px;font-size:12px;color:var(--soft)}
+.skill-tools button[aria-pressed=true],.skill-tools button:hover{background:var(--studio-selection);color:white}
+@container(max-width:1060px){.skill-library .skill-grid{grid-template-columns:repeat(3,minmax(0,1fr))}}
+@container(max-width:510px){
+ .skill-library .skill-grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:9px}
+ .skill-library .skill-card{min-height:111px;padding:11px}
+ .skill-card strong{font-size:13px}
+ .skill-card svg{display:none}
+}
+.skill-editor{padding:0;background:var(--studio-panel);border:1px solid #59496f;border-radius:18px;width:min(590px,94vw);max-width:none;color:var(--studio-text);box-shadow:0 20px 80px #05030cb3}
+.skill-editor::backdrop{background:#080510bd;backdrop-filter:blur(6px)}
+.skill-editor form{display:flex;flex-direction:column;max-height:87dvh}
+.skill-editor .skill-head,.skill-submit{padding:15px 20px;margin:0}
+.skill-editor .skill-head{border-bottom:1px solid var(--edge)}
+.skill-fields{overflow:auto;padding:0 20px 20px;scrollbar-width:thin}
+.skill-fields label,.skill-fields p{margin-top:14px;font-size:13px;line-height:1.7}
+.skill-fields p,.skill-submit small{color:var(--soft)}
+.skill-fields textarea{display:block;margin-top:7px;padding:10px;resize:vertical;border-radius:9px;border:1px solid var(--edge);width:100%;font:inherit}
+.skill-submit{border-top:1px solid var(--edge);gap:12px}
+.skill-submit .generate-btn{width:auto;padding:0 15px;margin:0}
+.skill-library .skill-editor .icon-btn{background:var(--studio-raised)}
+.shell .agent-result .creation-state{color:var(--soft);min-height:200px}
+.shell .agent-result .creation-state h3,.shell .agent-result .creation-state p{color:var(--studio-text)}
+.shell .agent-rail{min-width:0}
+.shell .agent-rail button strong{max-width:100%}
+.shell .agent-hero h2{margin:12px 0 20px;font-size:clamp(24px,2.7vw,38px)}
+.shell .agent-hero form textarea:focus-visible,.shell .creator-page .prompt-editor textarea:focus-visible,.shell .creator-page .scene-input textarea:focus-visible{outline:0}
+.shell .creator-page .creator-choices button:hover,.shell .creator-page .inspiration button:hover{border-color:var(--highlight);background:var(--studio-selection)}
+.shell .creator-page .inspiration button,.shell .creator-page .quiet-button,.shell .creator-page .preview-download{font-size:12px;min-height:30px}
+.shell .creator-page .create-button:hover:not(:disabled){background:var(--studio-hover)}
+.shell .creator-page .creator-choices button small{font-size:10px}
+.shell .creator-page .creator-settings summary span{font-size:11px}
+.shell .creator-page .creator-choices{min-width:0}
+.shell .creator-page .video-settings-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
+@media(min-width:881px) and (min-height:720px){
+ .shell .creator-composer .composer-submit{position:sticky;bottom:0;z-index:1;margin-inline:-10px;padding:14px 10px;background:var(--studio-panel);box-shadow:0 -10px 20px #19152080}
+}
+.shell .job .task-prompt{max-width:100%;font-size:13px;line-height:1.75;overflow-wrap:anywhere;margin:10px 0 0;color:#dfd6ec}
+.task-prompt summary{cursor:pointer}
+.shell .job .task-prompt summary span{font-size:12px;color:var(--highlight)}
+.task-prompt p{white-space:pre-wrap}
+.task-prompt[open] summary{font-size:0}
+.task-prompt[open] summary span{display:none}
+.task-prompt[open] summary::after{content:'收起全文';font-size:12px;color:var(--highlight)}
+.shell .task-list .job-media{align-items:center;gap:14px}
+.shell .task-list .actions{margin-top:10px}
+.shell .asset-zoom{cursor:zoom-in;padding:0;display:block;width:100%;aspect-ratio:16/10;border:none;background:#0d0a13}
+.asset-zoom img{display:block;width:100%;height:100%;object-fit:contain}
+.asset-preview{border:1px solid var(--edge);background:var(--studio-panel);color:inherit;max-width:94vw;padding:0;border-radius:14px}
+.asset-preview::backdrop{background:#08060dc9;backdrop-filter:blur(5px)}
+.asset-preview img{display:block;max-width:90vw;max-height:75dvh;object-fit:contain;margin:auto}
+.asset-preview>div{display:flex;gap:9px;padding:14px;align-items:center}
+.asset-preview strong{flex:1;min-width:0;max-width:54vw;font-size:13px;text-overflow:ellipsis;overflow:hidden;white-space:nowrap}
+.asset-preview a{text-decoration:none}
+.shell .creator-page .creator-output .quiet-button,.shell .creator-page .reference-links .quiet-button,.shell .creator-page .creator-label .quiet-button{background:transparent}
+.shell .creator-page .quiet-button:hover,.shell .creator-page .preview-download:hover{color:white;text-decoration:underline}
+.shell .creator-composer :is(button,textarea,summary,select){scroll-margin-block:50px 155px}
+.shell .skill-editor .skill-submit button{padding-inline:15px}
+.shell .job .task-row{gap:10px;align-items:start}
+@media(max-width:720px){.skill-submit .generate-btn{width:100%}.shell .creator-page .creator-choices button small{font-size:10px}.shell .agent-title{display:grid;grid-template-columns:1fr auto}.agent-title p{grid-column:1/-1}.agent-title>div{display:contents}.agent-title>button{grid-column:2;grid-row:1}.shell .agent-title h1{margin:4px 0 0}.shell .agent-title{gap:8px}}
+.skill-editor .skill-fields{min-height:0;overscroll-behavior:contain}
+.skill-editor .skill-fields fieldset{margin:0;min-width:0;border:0;padding:0}
+.skill-editor .skill-head,.skill-editor .skill-submit{flex:none}
+.skill-editor .skill-submit{background:var(--studio-panel)}
+.skill-editor{max-height:94dvh}
+.skill-editor form{max-height:90dvh}
+@media(max-height:540px){
+ .skill-editor .skill-head,.skill-editor .skill-submit{padding:7px 14px}
+ .skill-editor .skill-submit small{font-size:11px}
+ .skill-editor .skill-submit{gap:6px}
+}
+.skill-reference{display:flex;gap:8px;align-items:flex-end}
+.skill-reference label{flex:1;min-width:0}
+.skill-reference select{display:block;width:100%;height:38px;margin-top:6px}
+.shell .skill-reference button{height:38px;display:flex;align-items:center;font-size:13px;gap:6px;padding-inline:12px;flex:none}
+.skill-reference img{width:38px;height:38px;object-fit:contain;background:var(--studio-input);border-radius:6px}
+.skill-shots{margin-top:24px;border-top:1px solid var(--edge)}
+.skill-shots h3{font-size:16px;margin:18px 0 6px}
+.skill-shots p{margin:0}
+.skill-shots input{display:block;width:100%;margin-top:6px}
+.skill-submit [role=alert]{margin:0;font-size:13px;color:#ffb4c3;overflow-wrap:anywhere}
+.skill-submit small{font-size:12px;line-height:1.6;overflow-wrap:anywhere}
+.ledger-rules{color:var(--soft);font-size:13px;line-height:1.8}
+.ledger-rules summary{cursor:pointer;color:var(--highlight)}
+.ledger-table td span{display:none}
+@media(max-width:780px){
+ .ledger-table thead{position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden}
+ .ledger-table table,.ledger-table tbody{display:block}
+ .ledger-table tr{display:grid;grid-template-columns:auto 1fr auto;gap:7px 10px;align-items:center;border-top:1px solid var(--edge);padding:14px 0}
+ .shell .ledger-table td{border:none;white-space:normal;padding:0;font-size:12px;line-height:1.6;overflow-wrap:anywhere}
+ .shell .ledger-table td:nth-child(2){grid-area:1/1;font-weight:600;font-size:14px}
+ .shell .ledger-table td:nth-child(3){grid-area:1/3;font-size:16px;font-weight:600;text-align:right}
+ .ledger-table td:nth-child(1){grid-area:2/1/3/4;color:var(--soft)}
+ .ledger-table td:nth-child(4){grid-area:3/1/4/4;color:var(--soft)}
+ .ledger-table td span{display:inline}
+ .ledger-table td:nth-child(5){grid-area:1/2}
+}

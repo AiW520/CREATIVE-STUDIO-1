@@ -20,3 +20,22 @@ button:disabled{opacity:.48;cursor:not-allowed}input,select,textarea{font:inheri
 .nav-list{flex:1;min-height:0;overflow-y:auto;overscroll-behavior:contain}
 .nav-item{flex-shrink:0}
 .main{height:100%;min-height:0;overflow-y:auto;overscroll-behavior-y:contain}
+
+/* The canvas owns its navigation preference. Other workspaces retain the full rail. */
+.canvas-mode .topbar {height:52px;padding:0 16px;gap:12px}
+.canvas-mode .top-actions {margin-left:auto;min-width:0;gap:7px}
+.canvas-mode .top-actions select {min-width:0}
+.canvas-mode .nav-switch {flex:none}
+.canvas-mode .content.creative-content {max-width:none;padding:12px 14px 0}
+.canvas-mode .content>footer {display:none}
+.canvas-nav-compact .sidebar {width:60px;padding:14px 8px}
+.canvas-nav-compact .sidebar .brand {padding:0 0 19px;justify-content:center}
+.canvas-nav-compact .sidebar :is(.brand>div:not(.brand-mark),.workspace-label,.nav-item span,.sidebar-bottom) {display:none}
+.canvas-nav-compact .nav-item {justify-content:center;padding:0}
+@media(max-width:720px) {
+ .canvas-mode .topbar {padding:0 8px;gap:4px}
+ .canvas-mode .crumb,.canvas-nav-compact .sidebar {display:none}
+ .canvas-mode .content.creative-content {padding:6px}
+ .canvas-mode .top-actions {gap:3px}
+}
+.canvas-mode .toast {right:auto;left:50%;transform:translateX(-50%);pointer-events:none}

@@ -9,17 +9,24 @@
     "preview": "vite preview",
     "server": "node --env-file-if-exists=.env server.mjs",
     "dev:all": "concurrently -k \"npm:server\" \"npm:dev\"",
-    "test": "node --test tests/*.test.mjs"
+    "test": "node --test tests/*.test.mjs",
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "test:deploy": "python3 -B -m unittest discover -s deploy",
+    "release:check": "npm run typecheck && npm test && npm run build && npm run test:deploy",
+    "release:package": "npm run release:check && python3 -B deploy/package_release.py"
   },
   "dependencies": {
-    "@vitejs/plugin-react": "latest",
-    "vite": "latest",
-    "typescript": "latest",
-    "react": "latest",
-    "react-dom": "latest",
-    "lucide-react": "latest"
+    "@vitejs/plugin-react": "6.3.1",
+    "lucide-react": "1.88.0",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "typescript": "7.0.2",
+    "vite": "8.4.1"
   },
   "devDependencies": {
-    "concurrently": "latest"
+    "@types/node": "22.20.8",
+    "@types/react": "19.3.3",
+    "@types/react-dom": "19.3.0",
+    "concurrently": "10.1.0"
   }
 }
