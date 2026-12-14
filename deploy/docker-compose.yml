@@ -1,0 +1,25 @@
+services:
+  studio:
+    image: ${MUSE_STUDIO_IMAGE:-muse-studio:b542272-ffmpeg}
+    container_name: muse-studio
+    restart: unless-stopped
+    network_mode: host
+    user: "${MUSE_STUDIO_UID:-1005}:${MUSE_STUDIO_GID:-1005}"
+    env_file:
+      - ../.env
+    environment:
+      MUSE_API_PORT: "8787"
+      MUSE_BIND: 0.0.0.0
+      MUSE_DATA_DIR: /var/lib/muse-studio
+      MUSE_STATIC_ROOT: /app/dist
+      MUSE2_BASE_URL: ${MUSE2_BASE_URL:-http://127.0.0.1:18093}
+      MUSE2_ENABLED: "true"
+    volumes:
+      - ../data:/var/lib/muse-studio
+    read_only: true
+    tmpfs:
+      - /tmp:mode=1777
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL

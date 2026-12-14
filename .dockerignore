@@ -1,0 +1,11 @@
+.git
+.env
+.env.*
+data
+docs
+tests
+src
+deploy
+unpacked_*
+node_modules
+dist/**/*.map

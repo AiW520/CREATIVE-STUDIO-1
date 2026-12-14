@@ -65,11 +65,24 @@ Schema v1 创建完整业务表；v2 增加注册限额事件表与索引，既�
 
 对于现有单机部署，在独立的新版本目录运行 `python3 deploy/install.py --check` 做预检。保留现场 `.env`，缺必要项时阻止切换。此脚本不适用于首次安装。适用目录、备份空间、回滚限制和最新验证见[上线审查报告](docs/integration/release-review.md)。
 
+### 同机 Muse 网关的 Docker 部署
+
+`Dockerfile` 会打包生产前端、Node 服务及 FFmpeg/FFprobe。`deploy/docker-compose.yml` 使用 host 网络，让 Studio 通过 `127.0.0.1:18093` 访问同机 Muse 网关。将网关地址和 API Key 放在服务器 `.env`，设置 `MUSE2_BASE_URL`、`MUSE2_API_KEY`，不要放入镜像或提交到 Git。数据挂载在项目 `data/` 目录。
+
+```sh
+docker build -t muse-studio:local .
+MUSE_STUDIO_IMAGE=muse-studio:local MUSE_STUDIO_UID="$(id -u)" MUSE_STUDIO_GID="$(id -g)" \\
+  docker compose -f deploy/docker-compose.yml up -d
+```
+
+此 Compose 配置面向 Studio 与 Muse 网关同机的单实例部署。远程容器编排或多副本部署需要单独设计网络和共享存储。
+
 ## 测试机
 
-- MUSE：`http://192.168.50.207:8787/`，页面账号登录。
-- `/opt/muse-studio/current` 指向版本 release，`muse-studio.service` 由 systemd 管理。
-- `/opt/muse-studio/.env` root-only 0600；`/opt/muse-studio/data` 由运行用户持有，服务仅允许写入该目录。
+- MUSE：`http://192.168.1.150:8787/`，页面账号登录。
+- Studio 镜像 `muse-studio:b542272-ffmpeg` 由 `/opt/muse-studio/deploy/docker-compose.yml` 运行。数据保存在 `/opt/muse-studio/data`，升级前备份保存在 `/opt/muse-studio/evidence/`。
+- `/opt/muse-studio/.env` 权限为 root-only 0600，含服务端 Muse Key。容器以运行用户 UID/GID 写入持久化目录。
+- 原 `muse-studio.service` 已停用，保留为回滚配置。Muse 网关仅绑定回环地址 `127.0.0.1:18093`，由 Studio 代理访问。
 - 上游 `https://api.tu-zi.com`；原 3229 测试实例保持独立。
 - `sudo systemctl status muse-studio` / `sudo journalctl -u muse-studio -n 50 --no-pager`。
 - 参数调整后重启。管理员引导密码只在首次创建用户时生效，已有账号密码应通过页面修改。
