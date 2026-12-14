@@ -13,6 +13,7 @@ import {saveMedia,discardMedia,IMAGE_LIMIT} from './lib/media.mjs';
 import {createWorker} from './lib/worker.mjs';
 import {createMuseProvider} from './lib/muse-provider.mjs';
 import {jobRouting} from './lib/job-routing.mjs';
+import {gatewayAdminUrl} from './lib/gateway-admin.mjs';
 import {validateGraph,graphTools,checkUnsupported} from './lib/studio-graph.mjs';
 import {canvasJobs,canvasPlan,canvasStaleIds,digest,runKey} from './lib/studio-runs.mjs';
 import {exportFilm} from './lib/studio-film.mjs';
@@ -28,6 +29,7 @@ const referenceVideoModel=process.env.MUSE_REFERENCE_VIDEO_MODEL===SEEDANCE?SEED
 const routing=jobRouting(process.env,muse);
 if(routing.imageProvider==='muse2')config.imageModel='muse-image';
 const imageRoute=routing.pairs[routing.imageProvider];
+const gatewayAdmin=gatewayAdminUrl(process.env.MUSE_GATEWAY_ADMIN_URL);
 let museStatus={enabled:false,models:[]},museSync,museChecked=0;
 async function inspectMuse(){
  if(!museSync&&Date.now()-museChecked>5000)museSync=Promise.resolve().then(()=>muse.inspect()).then(result=>{museStatus=result;return result;}).finally(()=>{museChecked=Date.now();museSync=null;});
@@ -177,7 +179,7 @@ const server=http.createServer(async(req,res)=>{
    if(path==='/api/auth/password'&&method==='POST'){
     const b=await body(req);const old=store.get('SELECT password_hash FROM users WHERE id=?',uid);check(await verifyPassword(string(b.currentPassword,'原密码',128),old.password_hash),403,'原密码不正确');const next=await passwordHash(string(b.password,'新密码',128,10));store.tx(()=>{store.run('UPDATE users SET password_hash=? WHERE id=?',next,uid);store.run('DELETE FROM sessions WHERE user_id=?',uid);});cookie(res,'',0);return json(res,200,{ok:true});
    }
-   if(path==='/api/config'&&method==='GET')return json(res,200,{provider:routing.imageProvider,configured:Boolean(imageRoute.fingerprint&&imageRoute.key&&config.imageModel),imageModel:config.imageModel,agentModel:config.baseUrl&&config.apiKey?config.agentModel:'',videoModel:config.videoModel,referenceVideoModel,capabilities:{image:modelCapabilities(config.imageModel,'image'),video:modelCapabilities(config.videoModel,'video')},prices,billingMode:'test',storageLimit:config.storageLimit,version:'0.2.0',registration,signupCredits});
+   if(path==='/api/config'&&method==='GET')return json(res,200,{provider:routing.imageProvider,configured:Boolean(imageRoute.fingerprint&&imageRoute.key&&config.imageModel),imageModel:config.imageModel,agentModel:config.baseUrl&&config.apiKey?config.agentModel:'',videoModel:config.videoModel,referenceVideoModel,...(user.role==='admin'?{gatewayAdminUrl:gatewayAdmin}:{}),capabilities:{image:modelCapabilities(config.imageModel,'image'),video:modelCapabilities(config.videoModel,'video')},prices,billingMode:'test',storageLimit:config.storageLimit,version:'0.2.0',registration,signupCredits});
    if(path==='/api/state'&&method==='GET')return json(res,200,snapshot(uid));
    if(path==='/api/projects'&&method==='POST'){const b=await body(req);check(store.get('SELECT count(*) n FROM projects WHERE user_id=?',uid).n<100,400,'最多 100 个项目');const pid=id();store.run('INSERT INTO projects VALUES(?,?,?,?,?)',pid,uid,string(b.name,'项目名称',80),0,now());return json(res,201,store.owned('projects',uid,pid));}
    let match=path.match(/^\/api\/projects\/([^/]+)$/);

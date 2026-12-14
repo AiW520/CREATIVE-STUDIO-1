@@ -125,6 +125,17 @@ class UpgradeTest(unittest.TestCase):
             self.upgrade()
         self.assertFalse(self.calls)
 
+    def test_optional_gateway_admin_link(self):
+        for value in ('', 'http://192.168.1.150:3210/console/channel'):
+            self.env_path.write_text(self.original + 'MUSE_GATEWAY_ADMIN_URL=' + value + '\n')
+            self.upgrade(check_only=True)
+        for value in ('javascript:alert(1)', 'https://user:password@example.com',
+                      'https://example.com?key=secret', 'https://example.com/#token'):
+            self.env_path.write_text(self.original + 'MUSE_GATEWAY_ADMIN_URL=' + value + '\n')
+            with self.assertRaisesRegex(ValueError, 'MUSE_GATEWAY_ADMIN_URL'):
+                self.upgrade(check_only=True)
+        self.assertFalse(self.calls)
+
     def test_missing_bundle(self):
         (self.release/'dist/studio/portrait.svg').unlink()
         with self.assertRaisesRegex(ValueError, 'portrait.svg'):

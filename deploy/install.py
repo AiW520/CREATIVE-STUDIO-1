@@ -52,7 +52,7 @@ def read_config(path, base):
     missing = sorted(set(k for k in required if not cfg.get(k))) + alternatives
     if missing:
         raise ValueError('缺少配置 ' + ', '.join(missing))
-    for key in ('MUSE_NEW_API_BASE_URL', 'MUSE2_BASE_URL', 'MUSE_2_BASE_URL', 'MUSE_LEGACY_TUZI_BASE_URL'):
+    for key in ('MUSE_NEW_API_BASE_URL', 'MUSE2_BASE_URL', 'MUSE_2_BASE_URL', 'MUSE_LEGACY_TUZI_BASE_URL', 'MUSE_GATEWAY_ADMIN_URL'):
         if cfg.get(key):
             try:
                 url = urlsplit(cfg[key])

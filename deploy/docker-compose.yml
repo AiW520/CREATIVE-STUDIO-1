@@ -13,7 +13,9 @@ services:
       MUSE_DATA_DIR: /var/lib/muse-studio
       MUSE_STATIC_ROOT: /app/dist
       MUSE2_BASE_URL: ${MUSE2_BASE_URL:-http://127.0.0.1:18093}
-      MUSE2_ENABLED: "true"
+      # Keep the optional standalone Muse gateway disabled unless explicitly enabled.
+      # The default Studio route is the local tuzi-api gateway.
+      MUSE2_ENABLED: ${MUSE2_ENABLED:-false}
     volumes:
       - ../data:/var/lib/muse-studio
     read_only: true
