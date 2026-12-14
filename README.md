@@ -82,7 +82,7 @@ MUSE_STUDIO_IMAGE=muse-studio:local MUSE_STUDIO_UID="$(id -u)" MUSE_STUDIO_GID="
 - Studio 镜像 `muse-studio:b542272-ffmpeg` 由 `/opt/muse-studio/deploy/docker-compose.yml` 运行。数据保存在 `/opt/muse-studio/data`，升级前备份保存在 `/opt/muse-studio/evidence/`。
 - `/opt/muse-studio/.env` 权限为 root-only 0600，含服务端 Muse Key。容器以运行用户 UID/GID 写入持久化目录。
 - 原 `muse-studio.service` 已停用，保留为回滚配置。Muse 网关仅绑定回环地址 `127.0.0.1:18093`，由 Studio 代理访问。
-- 网关当前使用已部署的 `muse-gateway:test-20261209` 镜像，Muse API Key 限定到三个 Muse 模型。账号池目前没有可用授权账号，因此模型发现与连通检查通过，真实图片和视频生成仍待账号恢复后验证。
+- 网关使用已部署的 Muse 主分支镜像 `muse-gateway:27c6715`，Muse API Key 限定到三个 Muse 模型。账号池目前没有可用授权账号，因此模型发现与连通检查通过，真实图片和视频生成仍待账号恢复后验证。
 - 上游 `https://api.tu-zi.com`；原 3229 测试实例保持独立。
 - `sudo systemctl status muse-studio` / `sudo journalctl -u muse-studio -n 50 --no-pager`。
 - 参数调整后重启。管理员引导密码只在首次创建用户时生效，已有账号密码应通过页面修改。
