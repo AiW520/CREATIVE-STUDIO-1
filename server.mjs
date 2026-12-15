@@ -337,16 +337,20 @@ const server=http.createServer(async(req,res)=>{
     }
    }
    if(path.startsWith('/api/admin/')){
-    check(user.role==='admin',403,'需要管理员权限');
+    check(user.role==='admin'||user.role==='operator',403,'需要管理员或运营权限');
     if(path==='/api/admin/users'&&method==='GET')return json(res,200,store.all('SELECT id,username,role,disabled,credits,held,created_at FROM users ORDER BY created_at'));
-    if(path==='/api/admin/users'&&method==='POST'){const b=await body(req),username=string(b.username,'账号',32,2);check(/^[a-zA-Z0-9_-]+$/.test(username),400,'账号只允许字母、数字、下划线和横线');check(!store.get('SELECT id FROM users WHERE username=?',username),409,'账号已存在');const amount=Number(b.credits||0);check(Number.isSafeInteger(amount)&&amount>=0&&amount<=1000000,400,'额度无效');return json(res,201,store.createUser(username,await passwordHash(string(b.password,'密码',128,10)),'member',amount));}
+    if(path==='/api/admin/users'&&method==='POST'){check(user.role==='admin',403,'只有管理员可以创建账号');const b=await body(req),username=string(b.username,'账号',32,2);check(/^[a-zA-Z0-9_-]+$/.test(username),400,'账号只允许字母、数字、下划线和横线');check(!store.get('SELECT id FROM users WHERE username=?',username),409,'账号已存在');const amount=Number(b.credits||0);check(Number.isSafeInteger(amount)&&amount>=0&&amount<=1000000,400,'额度无效');return json(res,201,store.createUser(username,await passwordHash(string(b.password,'密码',128,10)),'member',amount));}
     match=path.match(/^\/api\/admin\/users\/([^/]+)(?:\/(credits))?$/);
     if(match){const target=store.user(match[1]);check(target,404,'用户不存在');const b=await body(req);
-     if(method==='POST'&&match[2]==='credits'){const amount=Number(b.amount);check(Number.isSafeInteger(amount)&&amount>0&&amount<=1000000,400,'额度必须为 1–1000000 的整数');return json(res,200,store.grant(target.id,amount,keyOf(req),uid,string(b.note,'发放说明',200)));}
-     if(method==='PATCH'&&!match[2]){check(target.id!==uid&&target.role!=='admin',403,'不能在此停用管理员');check(typeof b.disabled==='boolean',400,'缺少账号状态');store.tx(()=>{store.run('UPDATE users SET disabled=? WHERE id=?',b.disabled?1:0,target.id);store.run('DELETE FROM sessions WHERE user_id=?',target.id);});return json(res,200,store.user(target.id));}
+     if(method==='POST'&&match[2]==='credits'){if(user.role==='operator')check(target.role==='member',403,'运营只能调整平台用户积分');const amount=Number(b.amount);check(Number.isSafeInteger(amount)&&amount>0&&amount<=1000000,400,'额度必须为 1–1000000 的整数');return json(res,200,store.grant(target.id,amount,keyOf(req),uid,string(b.note,'发放说明',200)));}
+     if(method==='PATCH'&&!match[2]){
+      if(b.role!==undefined){check(user.role==='admin',403,'只有管理员可以调整角色');check(target.id!==uid&&target.role!=='admin',403,'不能调整当前账号或其他管理员的角色');check(['member','operator'].includes(b.role),400,'角色无效');store.tx(()=>{store.run('UPDATE users SET role=? WHERE id=?',b.role,target.id);store.run('DELETE FROM sessions WHERE user_id=?',target.id);});return json(res,200,store.user(target.id));}
+      if(user.role==='operator')check(target.role==='member',403,'运营只能管理平台用户');check(target.id!==uid&&target.role!=='admin',403,'不能停用当前账号或管理员');check(typeof b.disabled==='boolean',400,'缺少账号状态');store.tx(()=>{store.run('UPDATE users SET disabled=? WHERE id=?',b.disabled?1:0,target.id);store.run('DELETE FROM sessions WHERE user_id=?',target.id);});return json(res,200,store.user(target.id));
+     }
     }
     if(path==='/api/admin/uncertain'&&method==='GET')return json(res,200,safeJobs(store.all("SELECT * FROM jobs WHERE status='uncertain' ORDER BY created_at LIMIT 100")));
-    if(path==='/api/admin/models'&&method==='GET')return json(res,200,publicModels(true));
+    if(path.startsWith('/api/admin/models/'))check(user.role==='admin',403,'只有管理员可以管理模型');
+    if(path==='/api/admin/models'&&method==='GET'){check(user.role==='admin',403,'只有管理员可以管理模型');return json(res,200,publicModels(true));}
     if(path==='/api/admin/models/sync'&&method==='POST'){
      const models=await gatewayModels();
      const existing=new Set(models.map(m=>m.id));

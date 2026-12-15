@@ -38,6 +38,7 @@ npm run server
 ## 功能范围
 
 - 开放注册、密码哈希、服务器会话、修改密码与账号停用。注册赠送默认 100 测试积分；同网络每天最多 5 次注册、全站每天 50 次，限额落库且可配置。未提供邮箱验证或自助密码找回。
+- 角色分为管理员、运营和平台用户。管理员配置模型、默认值和人员角色；运营处理平台用户支持、积分与待核对任务；平台用户只能访问自己的创作数据。运营无权配置模型或调整角色，相关权限由服务端接口校验。
 - 项目创建、重命名、归档；所有任务、资产、画布、账本按账号隔离。
 - `gpt-image-2` 和 `gpt-image-1` 文生图和 Multipart 参考图编辑；商品工作室按 1–4 个场景批量编辑，不保证商品标识完全一致。
 - `MiniMax-H3` 支持文字和图片参考，工作区提供 4–15 秒、768P / 2K 等请求选项。实际输出以供应商结果为准。原视频参考需设置 `MUSE_REFERENCE_VIDEO_MODEL=doubao-seedance-2-5-260628` 并使用默认视频路由，运行确认会提示原片上传。
@@ -51,9 +52,9 @@ npm run server
 
 `MUSE_DATA_DIR` 内保存 `muse.sqlite`（WAL）和 `assets/`，必须位于 release 目录之外。采用 SQLite 单服务进程和磁盘资产，适用于当前一台测试机；横向扩容需迁移至 PostgreSQL、共享对象存储和分布式队列，不能直接启动多个 worker 共用此数据库。
 
-Schema v1 创建完整业务表；v2 增加注册限额事件表与索引，既有用户/资产/余额保持不变。迁移使用事务，重复启动无副作用；新字段有默认值或插入时显式写入。旧版内存任务和演示余额不是可核验账本，不伪造历史消费；首次启动管理员获得有记录的测试额度。`MUSE_ACCESS_USER/PASSWORD` 兼容旧部署的一次性管理员引导。
+Schema v1 创建完整业务表；v2 增加注册限额事件表与索引，既有用户/资产/余额保持不变。v6 扩展角色约束以支持运营，并保留既有账号、会话关联和业务数据。迁移使用事务，重复启动无副作用；新字段有默认值或插入时显式写入。旧版内存任务和演示余额不是可核验账本，不伪造历史消费；首次启动管理员获得有记录的测试额度。`MUSE_ACCESS_USER/PASSWORD` 兼容旧部署的一次性管理员引导。
 
-本集成支持从 v2、v3、v4 迁到 v5。迁移补录画布版本和任务渠道，保留已有的渠道指纹。没有指纹的历史任务标为 legacy，需要核对原渠道再恢复查询。更换默认模型无需改写历史记录。
+本集成支持从 v2、v3、v4、v5 迁到 v6。迁移补录画布版本和任务渠道，保留已有的渠道指纹。没有指纹的历史任务标为 legacy，需要核对原渠道再恢复查询。更换默认模型无需改写历史记录。
 
 任务有幂等键和请求摘要，批量冻结/结算通过事务完成。上游付费 POST 不自动重试。提交超时、5xx 或服务中断且结果不明时标记 `uncertain`，保留冻结。已记录上游任务 ID 或待存储响应可恢复查询/存储；没有结果依据的任务由管理员在上游核对后释放。
 
@@ -67,7 +68,7 @@ Schema v1 创建完整业务表；v2 增加注册限额事件表与索引，既�
 
 ### 同机 tuzi-api 的 Docker 部署
 
-`Dockerfile` 会打包生产前端、Node 服务及 FFmpeg/FFprobe。`deploy/docker-compose.yml` 使用 Linux host 网络。测试机通过 `MUSE_NEW_API_BASE_URL=http://127.0.0.1:3210` 和 `MUSE_NEW_API_KEY` 连接同机 tuzi-api，`MUSE_IMAGE_PROVIDER=tuzi`、`MUSE2_ENABLED=false`。将 Key 放在服务器 `.env`，不要放入镜像或提交到 Git。数据挂载在项目 `data/` 目录。可选的 `MUSE_GATEWAY_ADMIN_URL` 指向浏览器可访问的渠道管理页面，只向 Studio 管理员返回。留空时隐藏入口，旧部署无需补配，数据库 schema 保持 v5。独立 Muse 的旧代码保留，显式启用时才使用。
+`Dockerfile` 会打包生产前端、Node 服务及 FFmpeg/FFprobe。`deploy/docker-compose.yml` 使用 Linux host 网络。测试机通过 `MUSE_NEW_API_BASE_URL=http://127.0.0.1:3210` 和 `MUSE_NEW_API_KEY` 连接同机 tuzi-api，`MUSE_IMAGE_PROVIDER=tuzi`、`MUSE2_ENABLED=false`。将 Key 放在服务器 `.env`，不要放入镜像或提交到 Git。数据挂载在项目 `data/` 目录。可选的 `MUSE_GATEWAY_ADMIN_URL` 指向浏览器可访问的渠道管理页面，只向 Studio 管理员返回。留空时隐藏入口。现有数据升级到 schema v6 时会自动扩展角色约束。独立 Muse 的旧代码保留，显式启用时才使用。
 
 ```sh
 docker build -t muse-studio:local .

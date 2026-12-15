@@ -19,7 +19,7 @@ UNIT = Path('/etc/systemd/system/muse-studio.service')
 BACKUPS = Path('/opt/muse-deploy-backups')
 RELEASE = Path(__file__).resolve().parent.parent
 NODE = '/usr/local/bin/node'
-SCHEMA = 5
+SCHEMA = 6
 
 
 def read_config(path, base):

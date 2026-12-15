@@ -27,7 +27,7 @@ H3 支持文字和图片参考，界面使用固定比例，未开放 adaptive�
 ## 字段补齐与历史数据
 
 - 新增 `/api/config.capabilities` 只包含非敏感静态选项；UI 和提交校验使用相同模型能力定义 `lib/model-capabilities.mjs`。
-- `jobs.params.resolution` 是已有 JSON 列的可选键；旧任务缺失时，worker 与详情显示均补齐为原契约768P。新UI显式发送所选值。没有新增 SQL 列，本次模型接入沿用 schema v5，不需DDL迁移。
+- `jobs.params.resolution` 是已有 JSON 列的可选键；旧任务缺失时，worker 与详情显示均补齐为原契约768P。新UI显式发送所选值。没有新增 SQL 列，本次尺寸能力更新未增加 SQL 列；当前系统另在 schema v6 增加运营角色约束迁移。
 - 旧请求不传 resolution 时仍不向持久化 params 写入该键；图片请求不传 size 时保留原1024×1024。这样旧幂等键对应的规范化请求及哈希不会因新增默认字段而改变；不批量改写旧任务、账本或幂等哈希。
 - 画布图片节点新增可选 size 键。旧节点缺失时，显示/执行按原1024×1024；新节点和新模板显式使用auto。保存时校验尺寸，运行时传给图片任务。旧画布读取无需破坏性改写。
 - 新草稿默认auto；已存在的手动选项继续保留。旧草稿缺失resolution时补齐auto。
