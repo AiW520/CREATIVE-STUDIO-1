@@ -69,6 +69,7 @@ function Director({upload,assets,cid,version,dirty,selected,doc,api,uid,act,chan
  const picker=useRef(null),uploadingRef=useRef(false);
  const [instruction,setInstruction]=useState(''),[manual,setManual]=useState('');
  const [choice,setChoice]=useState(''),[importing,setImporting]=useState(false);
+ const [modelChoice,setModelChoice]=useState('');
  const [preview,setPreview]=useState(null),[error,setError]=useState(''),[busy,setBusy]=useState(false);
  const request=useRef(null),log=useRef(null),input=useRef(null),live=useRef(null);
  live.current={cid,version,dirty,doc};
@@ -76,7 +77,8 @@ function Director({upload,assets,cid,version,dirty,selected,doc,api,uid,act,chan
  const latest=history.at(-1);
  const waiting=history.some(j=>['queued','running'].includes(j.status));
  const museAgent=muse?.online&&muse.models?.some(m=>m.kind==='agent');
- const provider=choice||(config.agentModel?'new-api':museAgent?'muse':'local');
+ const agentModels=(config.models?.agent||[]).filter(m=>m.enabled&&m.available),agentModel=agentModels.some(m=>m.id===modelChoice)?modelChoice:config.agentModel;
+ const provider=choice||(agentModel?'new-api':museAgent?'muse':'local');
  const local=provider==='local',expectedCost=local?0:config.prices.agent;
  const fresh=p=>p&&live.current.cid===p.cid&&live.current.version===p.version&&live.current.doc===p.doc&&!live.current.dirty;
  const disabled=busy||uploading||dirty||waiting||!pid||(!instruction.trim()&&!attached.length)||(provider==='muse'&&(!museAgent||attached.length>0));
@@ -120,9 +122,9 @@ function Director({upload,assets,cid,version,dirty,selected,doc,api,uid,act,chan
   if(disabled)return;
   setBusy(true);setError('');
   const snapshot=live.current;
-  const body={version,instruction:instruction.trim()||(local?'添加参考素材':'分析附件并添加到画布，说明各自适合的参考用途'),selected,expectedCost,provider,autoApply:true,...(attached.length?{assetIds:attached.map(a=>a.id)}:{})};
+  const body={version,instruction:instruction.trim()||(local?'添加参考素材':'分析附件并添加到画布，说明各自适合的参考用途'),selected,expectedCost,provider,model:agentModel,autoApply:true,...(attached.length?{assetIds:attached.map(a=>a.id)}:{})};
   try{
-   if(!local&&!await confirmAction((attached.length?'将发送本次附件的图片预览或视频采样帧，并在画布中绑定原素材。':'')+'将指令、画布文字、节点信息和最近五轮对话发送给 '+(museAgent&&provider==='muse'?'Muse Spark':config.agentModel)+'，冻结 '+expectedCost+' 测试积分。允许自动创建、连线及编辑选中节点？'))return;
+   if(!local&&!await confirmAction((attached.length?'将发送本次附件的图片预览或视频采样帧，并在画布中绑定原素材。':'')+'将指令、画布文字、节点信息和最近五轮对话发送给 '+(museAgent&&provider==='muse'?'Muse Spark':agentModel)+'，冻结 '+expectedCost+' 测试积分。允许自动创建、连线及编辑选中节点？'))return;
    if(!fresh(snapshot))throw Error('画布已变化，请保存后重新提交。');
    let target=cid;
    if(!target){
@@ -242,8 +244,8 @@ function Director({upload,assets,cid,version,dirty,selected,doc,api,uid,act,chan
      placeholder={local?'输入指令，例如「创建场景：雨夜」':'描述想法，或拖入图片、视频作为参考…'}/>
     <div><button className="dc-add" type="button" title="上传图片或 MP4 视频（H.264，2–15 秒），每份最多 20 MB" aria-label="上传图片或视频" disabled={busy||uploading||attached.length>=4} onClick={()=>picker.current?.click()}><Paperclip size={16}/></button>
     <button className="dc-add" type="button" aria-label="从项目素材选择" title="从项目素材选择" disabled={busy||uploading||attached.length>=4} aria-expanded={library} onClick={()=>setLibrary(!library)}><Layers3 size={16}/></button>
-    <select aria-label="导演模型" value={provider} disabled={busy} onChange={e=>setChoice(e.target.value)}>
-     <option value="new-api" disabled={!config.agentModel}>{config.agentModel||'默认模型未配置'}</option>
+    <select aria-label="导演模型" value={provider==='new-api'?'new-api:'+agentModel:provider} disabled={busy} onChange={e=>{const value=e.target.value;if(value.startsWith('new-api:')){setChoice('new-api');setModelChoice(value.slice(8));}else{setChoice(value);setModelChoice('');}}}>
+     {agentModels.map(m=><option key={m.id} value={'new-api:'+m.id}>{m.id}</option>)}
      <option value="muse" disabled={!museAgent}>{museAgent?'Muse Spark':'Muse 未连接'}</option>
      <option value="local">本地指令</option>
     </select>

@@ -18,6 +18,7 @@ import {validateGraph,graphTools,checkUnsupported} from './lib/studio-graph.mjs'
 import {canvasJobs,canvasPlan,canvasStaleIds,digest,runKey} from './lib/studio-runs.mjs';
 import {exportFilm} from './lib/studio-film.mjs';
 import {modelCapabilities} from './lib/model-capabilities.mjs';
+import {catalogView,ensureSelectable,loadCatalog,mergeModels,normalizeModel,saveCatalog} from './lib/model-catalog.mjs';
 const scrypt=promisify(scryptCallback),hash=s=>createHash('sha256').update(s).digest('hex');
 const integer=(value,fallback,min,max)=>{const n=Number(value??fallback);if(!Number.isSafeInteger(n)||n<min||n>max)throw new Error('Invalid numeric configuration');return n;};
 const dataDir=resolve(process.env.MUSE_DATA_DIR||'./data');
@@ -30,6 +31,33 @@ const routing=jobRouting(process.env,muse);
 if(routing.imageProvider==='muse2')config.imageModel='muse-image';
 const imageRoute=routing.pairs[routing.imageProvider];
 const gatewayAdmin=gatewayAdminUrl(process.env.MUSE_GATEWAY_ADMIN_URL);
+const modelEnvDefaults={agentModel:config.agentModel,imageModel:config.imageModel,videoModel:config.videoModel};
+let modelCatalog=loadCatalog(dataDir,modelEnvDefaults);
+function applyModelDefaults(){
+ for(const [kind,key] of [['agent','agentModel'],['image','imageModel'],['video','videoModel']]){
+  const selected=modelCatalog.defaults[kind],row=modelCatalog.models.find(m=>m.id===selected&&m.kind===kind);
+  config[key]=row?(row.enabled!==false&&row.available!==false?selected:''):modelEnvDefaults[key];
+ }
+}
+applyModelDefaults();
+function publicModels(admin=false){
+ const view=catalogView(modelCatalog,{admin});
+ return {catalog:view,byKind:Object.fromEntries(['agent','image','video'].map(kind=>[kind,view.models.filter(m=>m.kind===kind&&m.enabled&&m.available)]))};
+}
+async function gatewayModels(){
+ check(config.baseUrl&&config.apiKey,503,'tuzi-api 尚未配置');
+ const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),15000);
+ try{
+  const response=await fetch(config.baseUrl.replace(/\/$/,'')+'/v1/models',{headers:{Authorization:`Bearer ${config.apiKey}`,'Accept':'application/json'},signal:controller.signal});
+  let payload={};try{payload=await response.json();}catch{}
+  check(response.ok,response.status>=500?503:502,payload?.error?.message||'tuzi-api 模型目录请求失败');
+  const rows=Array.isArray(payload?.data)?payload.data:Array.isArray(payload)?payload:[];
+  const models=rows.map(normalizeModel).filter(Boolean);
+  check(models.length>0,502,'tuzi-api 没有返回可用模型');
+  return models;
+ }catch(error){if(error.name==='AbortError')throw new AppError(504,'获取 tuzi-api 模型超时');throw error;}
+ finally{clearTimeout(timer);}
+}
 let museStatus={enabled:false,models:[]},museSync,museChecked=0;
 async function inspectMuse(){
  if(!museSync&&Date.now()-museChecked>5000)museSync=Promise.resolve().then(()=>muse.inspect()).then(result=>{museStatus=result;return result;}).finally(()=>{museChecked=Date.now();museSync=null;});
@@ -81,6 +109,7 @@ function snapshot(uid){return {user:store.user(uid),projects:store.all('SELECT *
 function jobInput(uid,b){
  const kind=b.kind||'image';check(['image','video','agent'].includes(kind),400,'不支持的任务类型');
  let model=kind==='video'?config.videoModel:kind==='agent'?config.agentModel:config.imageModel;
+ if(b.model!==undefined)model=string(b.model,'模型',200);
  const p=store.owned('projects',uid,b.projectId);check(!p.archived,409,'项目已归档');
  const prompt=string(b.prompt,'提示词',kind==='image'?4000:kind==='video'?6000:24000),params={};
  check(b.provider===undefined||['new-api','muse'].includes(b.provider),400,'未知模型渠道');
@@ -105,7 +134,7 @@ function jobInput(uid,b){
  }
  const route=kind==='image'?imageRoute:routing.pairs.tuzi;
  check(route.fingerprint&&route.key&&model,503,'该能力尚未配置');
- check(!b.model||b.model===model,400,'该渠道未配置此模型');
+ try{ensureSelectable(modelCatalog,kind,model);}catch(error){throw new AppError(400,error.message);}
  if(kind==='image'){
   const cap=modelCapabilities(model,'image');check(cap,503,'该图片模型尚未配置尺寸能力');
   // Keep omitted legacy requests stable for idempotency; new clients send auto explicitly.
@@ -179,12 +208,13 @@ const server=http.createServer(async(req,res)=>{
    if(path==='/api/auth/password'&&method==='POST'){
     const b=await body(req);const old=store.get('SELECT password_hash FROM users WHERE id=?',uid);check(await verifyPassword(string(b.currentPassword,'原密码',128),old.password_hash),403,'原密码不正确');const next=await passwordHash(string(b.password,'新密码',128,10));store.tx(()=>{store.run('UPDATE users SET password_hash=? WHERE id=?',next,uid);store.run('DELETE FROM sessions WHERE user_id=?',uid);});cookie(res,'',0);return json(res,200,{ok:true});
    }
-   if(path==='/api/config'&&method==='GET')return json(res,200,{provider:routing.imageProvider,configured:Boolean(imageRoute.fingerprint&&imageRoute.key&&config.imageModel),imageModel:config.imageModel,agentModel:config.baseUrl&&config.apiKey?config.agentModel:'',videoModel:config.videoModel,referenceVideoModel,...(user.role==='admin'?{gatewayAdminUrl:gatewayAdmin}:{}),capabilities:{image:modelCapabilities(config.imageModel,'image'),video:modelCapabilities(config.videoModel,'video')},prices,billingMode:'test',storageLimit:config.storageLimit,version:'0.2.0',registration,signupCredits});
+   if(path==='/api/config'&&method==='GET'){const models=publicModels(false);return json(res,200,{provider:routing.imageProvider,configured:Boolean(imageRoute.fingerprint&&imageRoute.key&&modelCatalog.models.some(m=>m.id===config.imageModel&&m.enabled&&m.available)),imageModel:config.imageModel,agentModel:config.baseUrl&&config.apiKey?config.agentModel:'',videoModel:config.videoModel,referenceVideoModel,...(user.role==='admin'?{gatewayAdminUrl:gatewayAdmin}:{}),models:models.byKind,capabilities:{image:modelCapabilities(config.imageModel,'image'),video:modelCapabilities(config.videoModel,'video')},prices,billingMode:'test',storageLimit:config.storageLimit,version:'0.2.0',registration,signupCredits});}
    if(path==='/api/state'&&method==='GET')return json(res,200,snapshot(uid));
    if(path==='/api/projects'&&method==='POST'){const b=await body(req);check(store.get('SELECT count(*) n FROM projects WHERE user_id=?',uid).n<100,400,'最多 100 个项目');const pid=id();store.run('INSERT INTO projects VALUES(?,?,?,?,?)',pid,uid,string(b.name,'项目名称',80),0,now());return json(res,201,store.owned('projects',uid,pid));}
    let match=path.match(/^\/api\/projects\/([^/]+)$/);
    if(match&&method==='PATCH'){store.owned('projects',uid,match[1]);const b=await body(req);if(b.name!==undefined)store.run('UPDATE projects SET name=? WHERE id=?',string(b.name,'项目名称',80),match[1]);if(b.archived!==undefined)store.run('UPDATE projects SET archived=? WHERE id=?',b.archived?1:0,match[1]);return json(res,200,store.owned('projects',uid,match[1]));}
    if(path==='/api/muse'&&method==='GET')return json(res,200,await inspectMuse());
+   if(path==='/api/models'&&method==='GET')return json(res,200,publicModels(false));
    if((path==='/api/jobs'||path==='/api/generations')&&method==='POST'){const b=await body(req);if(b.provider==='muse')await inspectMuse();return json(res,202,enqueue(uid,[jobInput(uid,b)],keyOf(req),b.expectedCost));}
    if(path==='/api/jobs/batch'&&method==='POST'){const b=await body(req);check(Array.isArray(b.items)&&b.items.length>=1&&b.items.length<=4,400,'每批 1–4 张');return json(res,202,enqueue(uid,b.items.map(x=>jobInput(uid,{...x,kind:'image',projectId:b.projectId})),keyOf(req),b.expectedCost));}
    if(path==='/api/jobs'&&method==='GET'){const offset=Math.max(0,Math.min(100000,Number(url.searchParams.get('offset'))||0));return json(res,200,safeJobs(store.all('SELECT * FROM jobs WHERE user_id=? ORDER BY created_at DESC,rowid DESC LIMIT 100 OFFSET ?',uid,offset)));}
@@ -316,6 +346,29 @@ const server=http.createServer(async(req,res)=>{
      if(method==='PATCH'&&!match[2]){check(target.id!==uid&&target.role!=='admin',403,'不能在此停用管理员');check(typeof b.disabled==='boolean',400,'缺少账号状态');store.tx(()=>{store.run('UPDATE users SET disabled=? WHERE id=?',b.disabled?1:0,target.id);store.run('DELETE FROM sessions WHERE user_id=?',target.id);});return json(res,200,store.user(target.id));}
     }
     if(path==='/api/admin/uncertain'&&method==='GET')return json(res,200,safeJobs(store.all("SELECT * FROM jobs WHERE status='uncertain' ORDER BY created_at LIMIT 100")));
+    if(path==='/api/admin/models'&&method==='GET')return json(res,200,publicModels(true));
+    if(path==='/api/admin/models/sync'&&method==='POST'){
+     const models=await gatewayModels();
+     const existing=new Set(models.map(m=>m.id));
+     const envDefaultByKind={agent:'agentModel',image:'imageModel',video:'videoModel'};
+     check(Object.entries(envDefaultByKind).every(([kind,key])=>!modelEnvDefaults[key]||existing.has(modelEnvDefaults[key])),502,'tuzi-api Key 未返回当前配置的默认模型，请检查 Key 模型权限');
+     modelCatalog=mergeModels(modelCatalog,models);saveCatalog(dataDir,modelCatalog);applyModelDefaults();return json(res,200,{...publicModels(true),synced:models.length});
+    }
+    if(path==='/api/admin/models/test'&&method==='POST'){
+     const b=await body(req),models=await gatewayModels(),idValue=string(b.model,'模型',200),found=models.find(m=>m.id===idValue);
+     check(found,404,'tuzi-api 未返回该模型');return json(res,200,{ok:true,model:found.id,kind:found.kind,capability:found.capability,checkedAt:new Date().toISOString()});
+    }
+    if(path==='/api/admin/models/defaults'&&method==='PATCH'){
+     const b=await body(req),next={...modelCatalog.defaults};
+     for(const kind of ['agent','image','video'])if(b[kind]!==undefined){const value=string(b[kind],kind+'默认模型',200);try{ensureSelectable(modelCatalog,kind,value);}catch(error){throw new AppError(400,error.message);}next[kind]=value;}
+     modelCatalog={...modelCatalog,defaults:next};saveCatalog(dataDir,modelCatalog);applyModelDefaults();return json(res,200,publicModels(true));
+    }
+    match=path.match(/^\/api\/admin\/models\/([^/]+)$/);
+    if(match&&method==='PATCH'){
+     const modelId=decodeURIComponent(match[1]),row=modelCatalog.models.find(m=>m.id===modelId);check(row,404,'模型不存在');const b=await body(req);
+     if(b.enabled!==undefined){check(typeof b.enabled==='boolean',400,'模型状态无效');if(!b.enabled&&Object.values(modelCatalog.defaults).includes(modelId))throw new AppError(409,'默认模型不能停用，请先切换默认模型');row.enabled=b.enabled;}
+     modelCatalog={...modelCatalog,models:modelCatalog.models.map(m=>m.id===modelId?row:m)};saveCatalog(dataDir,modelCatalog);return json(res,200,publicModels(true));
+    }
     match=path.match(/^\/api\/admin\/jobs\/([^/]+)\/release$/);
     if(match&&method==='POST'){const b=await body(req),j=store.get('SELECT * FROM jobs WHERE id=?',match[1]);check(j?.status==='uncertain',409,'任务不在待核对状态');const note=string(b.note,'核对说明',300,5);store.settle(j.id,'failed',`管理员核对后释放测试额度：${note}`);return json(res,200,{ok:true});}
    }

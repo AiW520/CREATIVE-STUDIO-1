@@ -61,6 +61,21 @@
 .shell .task-status.succeeded{background:#163333;color:#95e5ce}
 .shell :is(.task-status.running,.task-status.queued,.task-status.uncertain){background:#322746;color:#dbc2fd}
 .shell .task-status.failed{background:#422237;color:#ffb4c7}
+.model-center{margin-top:14px}
+.model-center .actions{align-items:flex-start}
+.model-center h3{margin:22px 0 10px;color:var(--studio-text);font-size:14px}
+.model-center h3 small{color:var(--studio-muted);font-weight:400}
+.model-center-notice{display:flex;gap:7px;align-items:center;color:#95e5ce!important}
+.model-defaults{border-top:1px solid var(--studio-border);padding-top:2px}
+.model-default-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;margin-bottom:12px}
+.model-default-grid label,.creator-model-picker,.agent-model-picker{display:grid;gap:6px;color:var(--studio-muted);font-size:12px}
+.model-default-grid select{min-width:0}
+.model-list{border-top:1px solid var(--studio-border);margin-top:20px;padding-top:2px}
+.model-row{display:flex;align-items:center;justify-content:space-between;gap:16px;padding:11px 0;border-bottom:1px solid var(--studio-border)}
+.model-row.is-disabled{opacity:.58}.model-info{display:grid;gap:4px;min-width:0}.model-info strong{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--studio-text)}.model-info span{font-size:11px;color:var(--studio-muted)}
+.model-actions{display:flex;align-items:center;gap:8px;flex-shrink:0}.model-toggle{border:1px solid var(--studio-border);border-radius:999px;padding:5px 10px;background:var(--studio-raised);color:var(--studio-muted);font-size:11px}.model-toggle.on{color:#95e5ce;border-color:#3e776d}
+.creator-model-picker,.agent-model-picker{margin-top:14px}.creator-model-picker select,.agent-model-picker select{max-width:360px}
+@media(max-width:650px){.model-default-grid{grid-template-columns:1fr}.model-row{align-items:flex-start;flex-direction:column}.model-actions{width:100%;justify-content:flex-end}}
 .app-dialog,.toast{background:var(--studio-panel);color:var(--studio-text);border:1px solid var(--studio-border)}
 .studio-login.studio-screening{
  position:relative;isolation:isolate;grid-template-columns:minmax(0,1fr) minmax(300px,360px);gap:35px;align-items:center;padding:56px max(5vw,26px);

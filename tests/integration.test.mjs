@@ -15,6 +15,7 @@ const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 test('persistent accounts, jobs, ledger and isolated assets',async t=>{
  const dir=await mkdtemp(join(tmpdir(),'muse-integration-'));let child,logs='',posts=0,videoPolls=0,editCalls=0;const captured=[];const mock=http.createServer(async(req,res)=>{let raw='';for await(const b of req)raw+=b;let data;try{data=JSON.parse(raw)}catch{}res.setHeader('content-type','application/json');
   if(req.method==='POST'){posts++;captured.push({path:req.url,data,raw});}
+  if(req.url==='/v1/models')return res.end(JSON.stringify({data:[{id:'gpt-4o-mini',object:'model',owned_by:'openai'},{id:'gpt-image-1',object:'model',owned_by:'openai'},{id:'gpt-image-2',object:'model',owned_by:'openai'},{id:'MiniMax-H3'},{id:'mock-video'},{id:'invalid model'}]}));
   if(req.url==='/v1/images/edits'){editCalls++;assert.match(req.headers['content-type'],/^multipart\/form-data; boundary=/);assert.match(raw,/name="image"; filename=/);return res.end(JSON.stringify({data:[{b64_json:png}]}));}
   if(req.url==='/v1/chat/completions')return res.end(JSON.stringify({choices:[{message:{content:JSON.stringify({summary:'Plan',images:[{title:'first',prompt:'from-agent'}]})}}]}));
   if(req.url==='/v2/video_generation'){assert.equal(data.model,'MiniMax-H3');assert.equal(data.content[0].type,'text');return res.end(JSON.stringify({task_id:'video-test'}));}
@@ -40,6 +41,18 @@ test('persistent accounts, jobs, ledger and isolated assets',async t=>{
   assert.equal((await request('/config',{cookie:admin})).data.gatewayAdminUrl,'https://gateway.example.com/console/channel');
   assert.equal(Object.hasOwn((await request('/config',{cookie:alice})).data,'gatewayAdminUrl'),false);
   assert.equal((await request('/config')).status,401);
+ });
+ await t.test('admin model center syncs the gateway, gates model capabilities and protects writes',async()=>{
+  assert.equal((await request('/admin/models',{cookie:alice})).status,403);
+  const synced=await request('/admin/models/sync',{cookie:admin,body:{}});
+  assert.equal(synced.status,200,JSON.stringify(synced.data));assert.equal(synced.data.synced,5);
+  assert.equal(synced.data.catalog.models.find(m=>m.id==='gpt-image-1').capability,true);
+  assert.equal(synced.data.catalog.models.find(m=>m.id==='mock-video').capability,false);
+  assert.equal(Object.hasOwn(synced.data.catalog.models[0],'apiKey'),false);
+  assert.equal((await request('/admin/models/defaults',{cookie:admin,method:'PATCH',body:{agent:'gpt-4o-mini',image:'mock-video'}})).status,400);
+  assert.equal((await request('/admin/models/defaults',{cookie:admin,method:'PATCH',body:{agent:'gpt-4o-mini',image:'gpt-image-1'}})).status,200);
+  assert.equal((await request('/admin/models/test',{cookie:admin,body:{model:'gpt-4o-mini'}})).data.ok,true);
+  assert.equal((await request('/admin/models/test',{cookie:admin,body:{model:'missing'}})).status,404);
  });
  await t.test('upload, private file, byte range, trash and restore',async()=>{const r=await request('/assets',{cookie:alice,body:{projectId:pid,name:'reference.png',data:png}});assert.equal(r.status,201,JSON.stringify(r.data));asset=r.data;assert.equal((await request('/assets/'+asset.id+'/file',{cookie:bob})).status,404);assert.equal((await request('/assets/'+asset.id+'/file',{cookie:alice})).data.length,Buffer.from(png,'base64').length);const range=await fetch(base+asset.url,{headers:{cookie:alice,range:'bytes=0-7'}});assert.equal(range.status,206);assert.equal((await range.arrayBuffer()).byteLength,8);await request('/assets/'+asset.id,{cookie:alice,method:'PATCH',body:{deleted:true}});assert.equal((await request('/assets/'+asset.id+'/file',{cookie:alice})).status,404);await request('/assets/'+asset.id,{cookie:alice,method:'PATCH',body:{deleted:false,name:'renamed.png'}});assert.equal((await request('/assets',{cookie:alice})).data[0].name,'renamed.png');});
  const submit=(prompt,extra={},key=randomUUID())=>request('/jobs',{cookie:alice,key,body:{projectId:pid,kind:'image',prompt,expectedCost:12,...extra}});
@@ -138,6 +151,8 @@ test('persistent accounts, jobs, ledger and isolated assets',async t=>{
  });
  await t.test('GPT Image 2 presets match director, generations, edits and canvas jobs',async()=>{
   await stop();await start('gpt-image-2');
+  assert.equal((await request('/admin/models/sync',{cookie:admin,body:{}})).status,200);
+  assert.equal((await request('/admin/models/defaults',{cookie:admin,method:'PATCH',body:{image:'gpt-image-2'}})).status,200);
   const {capabilities}= (await request('/config',{cookie:admin})).data;
   const sizes=capabilities.image.sizes;
   assert.deepEqual(sizes.map(s=>s.label),['自动','1:1','16:9','9:16','3:2','2:3','4:3','3:4','5:4','4:5','21:9','9:21']);

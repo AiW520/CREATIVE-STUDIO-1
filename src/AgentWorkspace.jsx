@@ -11,8 +11,9 @@ export function AgentWorkspace(ctx){
  const plans=jobs.filter(j=>j.kind==='agent'&&!j.params?.director);
  const job=plans.find(j=>j.id===id)??plans[0];
  const original=job?.result?.plan??[],rows=edits[job?.id]??original;
+ const modelOptions=(config.models?.agent||[]).filter(m=>m.enabled&&m.available),model=modelOptions.some(m=>m.id===draft.model)?draft.model:config.agentModel;
  const cost=config.prices.agent,available=state.user.credits-state.user.held;
- const canSubmit=!!config.agentModel&&!!pid&&!!draft.text.trim()&&cost<=available&&!pending;
+ const canSubmit=!!model&&!!pid&&!!draft.text.trim()&&cost<=available&&!pending;
  const prompt=async text=>{
   if(draft.text.trim()&&draft.text!==text&&!await confirmAction('替换当前创作简报？'))return;
   patch({text});input.current?.focus();
@@ -22,8 +23,8 @@ export function AgentWorkspace(ctx){
   if(!canSubmit||lock.current)return;
   lock.current=true;
   try{
-   if(!await confirmAction('使用 '+config.agentModel+' 生成创作计划，冻结 '+cost+' 测试积分。图片生成将单独确认。'))return;
-   const body={kind:'agent',projectId:pid,prompt:draft.text,expectedCost:cost};
+   if(!await confirmAction('使用 '+model+' 生成创作计划，冻结 '+cost+' 测试积分。图片生成将单独确认。'))return;
+   const body={kind:'agent',model,projectId:pid,prompt:draft.text,expectedCost:cost};
    const signature=JSON.stringify(body);
    const request=draft.request?.signature===signature?draft.request:{signature,key:uid()};
    patch({request});
@@ -69,7 +70,7 @@ export function AgentWorkspace(ctx){
      <form onSubmit={submit}>
       <textarea aria-label="创作简报" value={draft.text} ref={input} required maxLength={4000} placeholder="例如，为一款木质香氛策划 3 张海报，分别体现森林、雨水和晨光…" onChange={e=>patch({text:e.target.value})}
        onKeyDown={e=>{if((e.ctrlKey||e.metaKey)&&e.key==='Enter'&&!e.nativeEvent.isComposing){e.preventDefault();e.currentTarget.form.requestSubmit();}}}/>
-      <div><span>{config.agentModel||'尚未配置模型'} · {cost} 积分</span><button disabled={!canSubmit}>{pending?'提交中…':cost>available?'积分不足':'生成计划'}<ArrowUp size={16}/></button></div>
+      {modelOptions.length>1&&<label className="agent-model-picker">策划模型<select value={model} onChange={e=>patch({model:e.target.value})}>{modelOptions.map(m=><option key={m.id} value={m.id}>{m.id}</option>)}</select></label>}<div><span>{model||'尚未配置模型'} · {cost} 积分</span><button disabled={!canSubmit}>{pending?'提交中…':cost>available?'积分不足':'生成计划'}<ArrowUp size={16}/></button></div>
      </form>
     </section>
     {job&&<section className="agent-result">

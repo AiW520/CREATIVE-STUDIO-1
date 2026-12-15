@@ -9,7 +9,7 @@ const pageInfo={
  '商品工作室':{icon:Package,subtitle:'一个商品，多种场景。',label:'哪些商品细节需要保留？',placeholder:'描述商品材质、颜色、造型，以及必须保留的细节…',examples:[]}
 };
 const scenePresets=['白色背景，干净的电商主图','自然窗光，简洁的生活场景','近景特写，展示材质与细节'];
-const defaults={text:'',size:'auto',asset:'',duration:'auto',ratio:'auto',resolution:'auto',scenes:scenePresets.slice(0,2)};
+const defaults={text:'',size:'auto',asset:'',duration:'auto',ratio:'auto',resolution:'auto',model:'',scenes:scenePresets.slice(0,2)};
 export function useDraft(key){
  const [draft,setDraft]=useState(()=>{try{const saved=JSON.parse(sessionStorage.getItem(key));return {...defaults,...saved,scenes:Array.isArray(saved?.scenes)&&saved.scenes.length?saved.scenes:defaults.scenes};}catch{return {...defaults};}});
  useEffect(()=>{try{sessionStorage.setItem(key,JSON.stringify(draft));}catch{}},[draft,key]);
@@ -50,20 +50,23 @@ export default function Creator(ctx){
  const product=mode==='商品工作室',kind=mode==='AI 视频'?'video':'image';const info=pageInfo[mode],Icon=info.icon;
  const capability=config.capabilities?.[kind];
  const storageKey=`muse:creator:${state.user.id}:${pid}:${mode}`;const [draft,patch]=useDraft(storageKey);const {text,asset,duration,ratio,resolution,scenes}=draft;
- const sizes=kind==='image'?capability?.sizes||[]:[];
- const size=kind==='image'&&!sizes.some(s=>s.value===draft.size)?capability?.defaultSize||'auto':draft.size;
+ const modelOptions=(config.models?.[kind]||[]).filter(m=>m.enabled&&m.available&&m.capability);
+ const model=modelOptions.some(m=>m.id===draft.model)?draft.model:config[kind+'Model'];
+ const selectedCapability=modelOptions.find(m=>m.id===model)?.capabilities||capability;
+ const sizes=kind==='image'?selectedCapability?.sizes||[]:[];
+ const size=kind==='image'&&!sizes.some(s=>s.value===draft.size)?selectedCapability?.defaultSize||'auto':draft.size;
  const [selected,setSelected]=useState(''),[filter,setFilter]=useState('all');const promptRef=useRef(null);const requestKey=useRef(null),submitting=useRef(false);
  useEffect(()=>{if(reference){patch({asset:reference});setReference('');}},[reference]);
  const list=jobs.filter(j=>j.kind===kind&&(!product||j.prompt.startsWith('商品要求：')&&j.prompt.includes('\n场景：'))&&(filter!=='done'||j.status==='succeeded'));
  const strip=useRef(null);
  useEffect(()=>{const el=strip.current?.querySelector('[aria-pressed=true]');if(el)strip.current.scrollLeft=el.offsetLeft-strip.current.clientWidth/2+el.clientWidth/2;},[selected,filter]);
- const job=list.find(j=>j.id===selected)||list[0],index=list.findIndex(j=>j.id===job?.id),model=config[kind+'Model'];
+ const job=list.find(j=>j.id===selected)||list[0],index=list.findIndex(j=>j.id===job?.id);
  const cleanScenes=scenes.map(s=>s.trim()).filter(Boolean),cost=config.prices[kind]*(product?cleanScenes.length:1),available=state.user.credits-state.user.held;
  const productPrompt=scene=>`商品要求：${text}\n场景：${scene}\n尽量保留参考图片中的商品外形、材质、标识和颜色。`;
  const tooLong=product&&cleanScenes.some(scene=>productPrompt(scene).length>4000);
  const valid=capability&&text.trim()&&!tooLong&&(!product||(asset&&cleanScenes.length===scenes.length))&&cost<=available;
  async function submit(e){e.preventDefault();if(submitting.current||pending||!valid||!model||!pid)return;
-  const body=product?{projectId:pid,items:cleanScenes.map(s=>({prompt:productPrompt(s),assetId:asset,size})),expectedCost:cost}:{kind,projectId:pid,prompt:text,size,assetId:asset||undefined,duration,ratio,resolution,expectedCost:cost};
+  const body=product?{projectId:pid,items:cleanScenes.map(s=>({prompt:productPrompt(s),assetId:asset,size,model})),expectedCost:cost}:{kind,projectId:pid,prompt:text,size,model,assetId:asset||undefined,duration,ratio,resolution,expectedCost:cost};
   const signature=JSON.stringify(body);if(requestKey.current?.signature!==signature){let saved;try{saved=JSON.parse(sessionStorage.getItem(storageKey+':request'));}catch{}requestKey.current=saved?.signature===signature?saved:{signature,key:uid()};try{sessionStorage.setItem(storageKey+':request',JSON.stringify(requestKey.current));}catch{}}
   submitting.current=true;try{if(!await confirmAction('使用 '+model+' 提交 '+(product?cleanScenes.length:1)+' 个任务，将发送描述'+(asset?'和参考图':'')+'，冻结 '+cost+' 测试积分。继续生成？'))return;const r=await act(()=>api(product?'/jobs/batch':'/jobs',body,'POST',requestKey.current.key),'已开始创作');setFilter('all');setSelected(r.jobs[0]?.id);requestKey.current=null;try{sessionStorage.removeItem(storageKey+':request');}catch{}}catch{}finally{submitting.current=false;}
  }
@@ -78,11 +81,12 @@ export default function Creator(ctx){
  <label className="prompt-label" htmlFor="creation-prompt">{info.label}</label>
  <div className="prompt-editor"><textarea ref={promptRef} id="creation-prompt" required maxLength={4000} value={text} onChange={e=>patch({text:e.target.value})} placeholder={info.placeholder}/><span>{text.length} / 4000</span></div>
  {!!info.examples.length&&<div className="inspiration"><span>试试</span>{info.examples.map(([label,value])=><button type="button" key={label} onClick={()=>example(value)}>{label}<ArrowUpRight size={11}/></button>)}</div>}
+ {modelOptions.length>1&&<label className="creator-model-picker">使用模型<select value={model} onChange={e=>patch({model:e.target.value})}>{modelOptions.map(m=><option key={m.id} value={m.id}>{m.id}</option>)}</select></label>}
  {!product&&(kind==='image'||model==='MiniMax-H3')&&<ReferencePicker assets={assets} value={asset} onChange={asset=>patch({asset})} upload={ctx.upload} busy={pending>0}/>}
  {product&&<section className="scene-editor"><div className="creator-label"><span>场景<small>{scenes.length} / 4</small></span>{scenes.length<4&&<button type="button" className="quiet-button" onClick={()=>patch({scenes:[...scenes,'']})}><Plus size={13}/>添加场景</button>}</div>{scenes.map((scene,i)=><div className="scene-input" key={i}><span>{String(i+1).padStart(2,'0')}</span><textarea aria-label={`场景 ${i+1}`} required maxLength={1000} value={scene} placeholder="描述背景、光线和构图…" onChange={e=>patch({scenes:scenes.map((s,n)=>n===i?e.target.value:s)})}/><button type="button" aria-label={`删除场景 ${i+1}`} disabled={scenes.length===1} onClick={()=>patch({scenes:scenes.filter((_,n)=>n!==i)})}><X size={14}/></button></div>)}<small>{tooLong?'商品描述与单个场景合计过长，请精简至 4000 字以内。':'生成后请核对商品外形与标识。'}</small></section>}
  {kind==='image'&&<ImageSizes sizes={sizes} value={size} onChange={size=>patch({size})}/>}
- {kind==='video'&&<><Choices label="画面比例" value={ratio} onChange={ratio=>patch({ratio})} options={[["auto","自动",null,`默认 ${capability?.defaults.ratio||'16:9'}`],...(capability?.ratios||[]).map(r=>[r,r,r.replace(':','/')])]}/>
- <div className="video-settings-grid"><label>视频时长<select aria-label="视频时长" value={duration} onChange={e=>patch({duration:e.target.value==='auto'?'auto':Number(e.target.value)})}><option value="auto">自动 · {capability?.defaults.duration||5} 秒</option>{capability?.durations.map(n=><option key={n} value={n}>{n} 秒</option>)}</select></label><label>清晰度<select aria-label="视频清晰度" value={resolution} onChange={e=>patch({resolution:e.target.value})}><option value="auto">自动 · {capability?.defaults.resolution||'768P'}</option>{capability?.resolutions.map(r=><option key={r} value={r}>{r}</option>)}</select></label></div><p className="creator-option-note">自动采用标注的默认参数，实际成片以上游返回为准。</p></>}
+ {kind==='video'&&<><Choices label="画面比例" value={ratio} onChange={ratio=>patch({ratio})} options={[["auto","自动",null,`默认 ${selectedCapability?.defaults.ratio||'16:9'}`],...(selectedCapability?.ratios||[]).map(r=>[r,r,r.replace(':','/')])]}/>
+ <div className="video-settings-grid"><label>视频时长<select aria-label="视频时长" value={duration} onChange={e=>patch({duration:e.target.value==='auto'?'auto':Number(e.target.value)})}><option value="auto">自动 · {selectedCapability?.defaults.duration||5} 秒</option>{selectedCapability?.durations?.map(n=><option key={n} value={n}>{n} 秒</option>)}</select></label><label>清晰度<select aria-label="视频清晰度" value={resolution} onChange={e=>patch({resolution:e.target.value})}><option value="auto">自动 · {selectedCapability?.defaults.resolution||'768P'}</option>{selectedCapability?.resolutions?.map(r=><option key={r} value={r}>{r}</option>)}</select></label></div><p className="creator-option-note">自动采用标注的默认参数，实际成片以上游返回为准。</p></>}
 
  <details className="creator-settings"><summary><SlidersHorizontal size={14}/>生成设置与积分规则<span>{model||'待配置'}</span></summary><div><p>模型：{model||'尚未配置'}{kind==='image'?` · ${size}`:''}</p>{kind==='video'&&<p>清晰度与时长按所选参数请求；不同参数的上游费用可能不同，测试积分按任务计算。</p>}<p>提交后冻结 {cost} 测试积分，成功扣减，明确失败退回；结果未知时保留冻结等待核对。</p></div></details>
  <div className="composer-submit"><div><span>{product?`${cleanScenes.length} 张图片`:'本次创作'}</span><strong>{cost} <small>测试积分</small></strong></div><button className="create-button" type="submit" disabled={pending>0||!valid||!model||!pid}>{pending?<LoaderCircle size={16} className="spin"/>:<Sparkles size={16}/>} {pending?'正在提交…':product?`生成 ${cleanScenes.length} 个场景`:kind==='video'?'生成视频':'生成图片'}<ArrowUpRight size={16}/></button><div className="submit-note"><span>{cost>available?'可用积分不足':`可用 ${available} 积分`}</span><span>⌘ / Ctrl + Enter</span></div></div>

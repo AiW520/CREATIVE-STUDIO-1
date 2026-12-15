@@ -74,14 +74,15 @@ function Media({asset}){
 }
 
 function GenerationOptions({node,config,muse,update,hasClip}){
- const kind=node.type,menu=(muse.models||[]).filter(m=>m.kind===kind),usingMuse=node.provider==='muse';
- const model=menu.find(m=>m.id===node.model)||menu[0];
- const cap=usingMuse?model:config.capabilities?.[kind];
+ const kind=node.type,gatewayMenu=(config.models?.[kind]||[]).filter(m=>m.enabled&&m.available&&m.capability),menu=(muse.models||[]).filter(m=>m.kind===kind),usingMuse=node.provider==='muse',usingGateway=!usingMuse&&Boolean(node.model);
+ const model=usingMuse?menu.find(m=>m.id===node.model)||menu[0]:gatewayMenu.find(m=>m.id===node.model)||gatewayMenu.find(m=>m.id===config[kind+'Model']);
+ const cap=usingMuse?model:usingGateway?model?.capabilities:config.capabilities?.[kind];
  const clip=hasClip&&kind==='video'&&!usingMuse;
- const choice=usingMuse?`muse:${node.model||model?.id||''}`:'default';
+ const choice=usingMuse?`muse:${node.model||model?.id||''}`:node.model?`tuzi:${node.model}`:'default';
  function setChoice(v){
   const base={model:undefined,provider:undefined,size:undefined,ratio:undefined,duration:undefined,resolution:undefined};
   if(v.startsWith('muse:'))Object.assign(base,{model:v.slice(5),provider:'muse'});
+  else if(v.startsWith('tuzi:'))Object.assign(base,{model:v.slice(5)});
   update(base);
  }
  const options=(name,key,values)=>values?.length?<label>{name}<select disabled={node.locked} value={node[key]??''} onChange={e=>update({[key]:e.target.value===''?undefined:key==='duration'?Number(e.target.value):e.target.value})}>
@@ -90,6 +91,7 @@ function GenerationOptions({node,config,muse,update,hasClip}){
  return <div className="sc-parameters">
   <label>模型<select value={choice} disabled={node.locked} onChange={e=>setChoice(e.target.value)}>
    <option value="default">{clip?(config.referenceVideoModel?'Seedance 2.5 · 原视频参考':'原视频参考未配置'):config[kind+'Model']||'默认模型未配置'}</option>
+   {gatewayMenu.filter(m=>m.id!==config[kind+'Model']).map(m=><option key={'tuzi-'+m.id} value={`tuzi:${m.id}`}>{m.id} · tuzi-api</option>)}
    {usingMuse&&!menu.some(m=>m.id===node.model)&&<option value={choice}>{node.model||'Muse'} · 未同步</option>}
    {menu.map(m=><option key={m.id} value={`muse:${m.id}`}>{m.id}</option>)}
   </select></label>

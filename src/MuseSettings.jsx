@@ -1,5 +1,24 @@
 import React,{useState,useEffect} from 'react';
-import {RefreshCw} from 'lucide-react';
+import {RefreshCw,CheckCircle2,AlertCircle,Save} from 'lucide-react';
+
+function ModelCenter({api,config}){
+ const [catalog,setCatalog]=useState(null),[busy,setBusy]=useState(false),[saving,setSaving]=useState(false),[notice,setNotice]=useState('');
+ const load=async()=>{setBusy(true);try{setCatalog(await api('/admin/models'));}catch(e){setNotice(e.message);}finally{setBusy(false);}};
+ useEffect(()=>{load();},[]);
+ async function sync(){setBusy(true);setNotice('');try{setCatalog(await api('/admin/models/sync',{},'POST'));setNotice('已从 tuzi-api 获取最新模型');}catch(e){setNotice(e.message);}finally{setBusy(false);}}
+ async function toggle(model){setNotice('');try{setCatalog(await api('/admin/models/'+encodeURIComponent(model.id),{enabled:!model.enabled},'PATCH'));}catch(e){setNotice(e.message);}}
+ async function test(model){setNotice('');try{await api('/admin/models/test',{model:model.id},'POST');setNotice(model.id+' · 连通检查成功');}catch(e){setNotice(e.message);}}
+ async function saveDefaults(e){e.preventDefault();setSaving(true);setNotice('');try{setCatalog(await api('/admin/models/defaults',Object.fromEntries(new FormData(e.currentTarget)),'PATCH'));setNotice('默认模型已保存，新的任务立即生效');}catch(e){setNotice(e.message);}finally{setSaving(false);}}
+ if(!catalog)return <section className="panel model-center"><div className="actions"><h2>模型中心</h2><button className="secondary-btn" onClick={load} disabled={busy}><RefreshCw size={14}/>加载模型目录</button></div>{notice&&<p role="alert" className="task-error">{notice}</p>}</section>;
+ const kindNames={agent:'智能导演 / 文本',image:'图片生成与编辑',video:'视频生成'},models=catalog.models||[];
+ return <section className="panel model-center">
+  <div className="actions"><div><h2>模型中心</h2><p className="hint">模型目录来自 tuzi-api。Studio 只开放已启用且通过能力配置的模型。</p></div><button className="secondary-btn" onClick={sync} disabled={busy}><RefreshCw size={14}/>{busy?'正在同步':'从 tuzi-api 同步'}</button></div>
+  {notice&&<p role="status" className="model-center-notice"><CheckCircle2 size={14}/>{notice}</p>}
+  <form className="model-defaults" onSubmit={saveDefaults}><h3>默认模型</h3><div className="model-default-grid">{['agent','image','video'].map(kind=>{const options=models.filter(m=>m.kind===kind&&m.enabled&&m.available&&(kind==='agent'||m.capability));return <label key={kind}>{kindNames[kind]}<select name={kind} defaultValue={catalog.defaults?.[kind]||''} key={catalog.defaults?.[kind]} required><option value="" disabled>未配置</option>{options.map(m=><option key={m.id} value={m.id}>{m.id}</option>)}</select></label>;})}</div><button className="secondary-btn" disabled={saving}><Save size={14}/>{saving?'保存中':'保存默认模型'}</button></form>
+  <div className="model-list"><h3>已发现模型 <small>{models.length} 个</small></h3>{models.length?models.map(model=><div className={'model-row '+(!model.enabled?'is-disabled':'')} key={model.id}><div className="model-info"><strong>{model.id}</strong><span>{kindNames[model.kind]||model.kind} · {model.source}{model.capability?' · Studio 已适配':' · 需补充能力配置'}{model.available===false?' · 网关当前未返回':''}</span></div><div className="model-actions"><button type="button" className="quiet-button" onClick={()=>test(model)} disabled={busy}>检查</button><button type="button" className={'model-toggle '+(model.enabled?'on':'')} aria-pressed={model.enabled} onClick={()=>toggle(model)} disabled={Object.values(catalog.defaults||{}).includes(model.id)}>{model.enabled?'已启用':'已停用'}</button></div></div>):<p className="hint">尚未获取模型，点击右上角同步。</p>}</div>
+  <p className="hint">停用模型不会影响已提交任务。默认模型不能直接停用，需要先切换默认值。供应商 Key、渠道优先级和分组仍在 tuzi-api 管理台维护。</p>
+ </section>;
+}
 
 export default function MuseSettings({api,config,admin}){
  const [status,setStatus]=useState(null),[busy,setBusy]=useState(false);
@@ -20,6 +39,7 @@ export default function MuseSettings({api,config,admin}){
   {admin&&<><p className="hint">渠道、供应商密钥和模型可用性在 tuzi-api 后台管理。Studio 使用服务端 API Key 调用已配置的默认模型，新增模型还需匹配 Studio 的能力配置。</p>
    {config.gatewayAdminUrl&&<p><a href={config.gatewayAdminUrl} target="_blank" rel="noopener noreferrer">打开 tuzi-api 渠道管理 ↗</a></p>}</>}
  </section>
+ {admin&&<ModelCenter api={api} config={config}/>}
  {(!status||status.enabled||status.error)&&<section className="panel">
   <div className="actions"><h2>独立 Muse 服务</h2>
    <button className="secondary-btn" disabled={busy} onClick={sync}><RefreshCw size={14}/>{busy?'正在同步':'检查连接并同步'}</button></div>
