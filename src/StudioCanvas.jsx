@@ -91,12 +91,13 @@ function GenerationOptions({node,config,muse,update,hasClip}){
  return <div className="sc-parameters">
   <label>模型<select value={choice} disabled={node.locked} onChange={e=>setChoice(e.target.value)}>
    <option value="default">{clip?(config.referenceVideoModel?'Seedance 2.5 · 原视频参考':'原视频参考未配置'):config[kind+'Model']||'默认模型未配置'}</option>
-   {gatewayMenu.filter(m=>m.id!==config[kind+'Model']).map(m=><option key={'tuzi-'+m.id} value={`tuzi:${m.id}`}>{m.id} · tuzi-api</option>)}
+   {gatewayMenu.filter(m=>m.id!==config[kind+'Model']||m.id===node.model).map(m=><option key={'tuzi-'+m.id} value={`tuzi:${m.id}`}>{m.id} · tuzi-api</option>)}
+   {usingGateway&&!gatewayMenu.some(m=>m.id===node.model)&&<option disabled value={choice}>{node.model} · 不可用</option>}
    {usingMuse&&!menu.some(m=>m.id===node.model)&&<option value={choice}>{node.model||'Muse'} · 未同步</option>}
    {menu.map(m=><option key={m.id} value={`muse:${m.id}`}>{m.id}</option>)}
   </select></label>
   {usingMuse&&<small>{muse.online?cap?`最多 ${cap.maxReferences??0} 张参考图`:'模型未同步':'Muse 服务未连接'}</small>}
-  {!usingMuse&&kind==='image'&&options(config.imageModel==='gpt-image-2'?'请求尺寸':'尺寸','size',cap?.sizes)}
+  {!usingMuse&&kind==='image'&&options((node.model||config.imageModel)==='gpt-image-2'?'请求尺寸':'尺寸','size',cap?.sizes)}
   {options('比例','ratio',cap?.ratios)}
   {kind==='video'&&options('时长','duration',cap?.durations)}
   {clip?<label>清晰度<select aria-label="参考视频清晰度" disabled={node.locked} value={['480p','2K'].includes(node.resolution)?node.resolution:'720p'} onChange={e=>update({resolution:e.target.value})}>

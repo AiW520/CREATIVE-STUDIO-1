@@ -15,7 +15,7 @@ const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 test('persistent accounts, jobs, ledger and isolated assets',async t=>{
  const dir=await mkdtemp(join(tmpdir(),'muse-integration-'));let child,logs='',posts=0,videoPolls=0,editCalls=0;const captured=[];const mock=http.createServer(async(req,res)=>{let raw='';for await(const b of req)raw+=b;let data;try{data=JSON.parse(raw)}catch{}res.setHeader('content-type','application/json');
   if(req.method==='POST'){posts++;captured.push({path:req.url,data,raw});}
-  if(req.url==='/v1/models')return res.end(JSON.stringify({data:[{id:'gpt-4o-mini',object:'model',owned_by:'openai'},{id:'gpt-image-1',object:'model',owned_by:'openai'},{id:'gpt-image-2',object:'model',owned_by:'openai'},{id:'MiniMax-H3'},{id:'mock-video'},{id:'invalid model'}]}));
+  if(req.url==='/v1/models')return res.end(JSON.stringify({data:[{id:'gpt-4o-mini',object:'model',owned_by:'openai'},{id:'gpt-image-1',object:'model',owned_by:'openai'},{id:'gpt-image-2',object:'model',owned_by:'openai'},{id:'MiniMax-H3'},{id:'mock-video'},{id:'alt-chat'},{id:'invalid model'}]}));
   if(req.url==='/v1/images/edits'){editCalls++;assert.match(req.headers['content-type'],/^multipart\/form-data; boundary=/);assert.match(raw,/name="image"; filename=/);return res.end(JSON.stringify({data:[{b64_json:png}]}));}
   if(req.url==='/v1/chat/completions')return res.end(JSON.stringify({choices:[{message:{content:JSON.stringify({summary:'Plan',images:[{title:'first',prompt:'from-agent'}]})}}]}));
   if(req.url==='/v2/video_generation'){assert.equal(data.model,'MiniMax-H3');assert.equal(data.content[0].type,'text');return res.end(JSON.stringify({task_id:'video-test'}));}
@@ -45,7 +45,7 @@ test('persistent accounts, jobs, ledger and isolated assets',async t=>{
  await t.test('admin model center syncs the gateway, gates model capabilities and protects writes',async()=>{
   assert.equal((await request('/admin/models',{cookie:alice})).status,403);
   const synced=await request('/admin/models/sync',{cookie:admin,body:{}});
-  assert.equal(synced.status,200,JSON.stringify(synced.data));assert.equal(synced.data.synced,5);
+  assert.equal(synced.status,200,JSON.stringify(synced.data));assert.equal(synced.data.synced,6);
   assert.equal(synced.data.catalog.models.find(m=>m.id==='gpt-image-1').capability,true);
   assert.equal(synced.data.catalog.models.find(m=>m.id==='mock-video').capability,false);
   assert.equal(Object.hasOwn(synced.data.catalog.models[0],'apiKey'),false);
@@ -53,6 +53,20 @@ test('persistent accounts, jobs, ledger and isolated assets',async t=>{
   assert.equal((await request('/admin/models/defaults',{cookie:admin,method:'PATCH',body:{agent:'gpt-4o-mini',image:'gpt-image-1'}})).status,200);
   assert.equal((await request('/admin/models/test',{cookie:admin,body:{model:'gpt-4o-mini'}})).data.ok,true);
   assert.equal((await request('/admin/models/test',{cookie:admin,body:{model:'missing'}})).status,404);
+ });
+ await t.test('director routes to chosen chat model, canvas checks the pinned image model',async()=>{
+  const projectId=(await state(admin)).projects[0].id;
+  const document={nodes:[{id:'i',type:'image',model:'gpt-image-2',size:'1536x864',x:1,y:1}],edges:[]};
+  const canvas=await request('/canvases',{cookie:admin,body:{projectId,name:'Model selection',document}});
+  assert.equal(canvas.status,201);
+  const key=randomUUID(),direct=model=>request('/canvases/'+canvas.data.id+'/direct',{cookie:admin,key,body:{version:1,provider:'new-api',model,instruction:'describe',expectedCost:2}});
+  const r=await direct('alt-chat');
+  assert.equal(r.status,202);
+  await terminal(admin,r.data.jobs[0].id);
+  assert.equal(captured.at(-1).data.model,'alt-chat');
+  assert.equal((await direct('gpt-4o-mini')).status,409);
+  assert.equal((await request('/admin/models/alt-chat',{cookie:admin,method:'PATCH',body:{enabled:false}})).status,200);
+  assert.ok(!(await request('/config',{cookie:alice})).data.models.agent.some(m=>m.id==='alt-chat'));
  });
  await t.test('operator role is limited to support work and cannot administer models or roles',async()=>{
   const memberCookie=await register('support-target'),memberId=(await state(memberCookie)).user.id;
@@ -67,6 +81,24 @@ test('persistent accounts, jobs, ledger and isolated assets',async t=>{
   assert.equal((await request('/admin/users/'+targetId,{cookie:operator,method:'PATCH',body:{role:'operator'}})).status,403);
   assert.equal((await request('/admin/users/'+targetId+'/credits',{cookie:operator,body:{amount:20,note:'support grant'},key:randomUUID()})).status,200);
   assert.equal((await request('/admin/users/'+memberId+'/credits',{cookie:operator,body:{amount:20,note:'own role grant'},key:randomUUID()})).status,403);
+  assert.ok((await request('/admin/users',{cookie:operator})).data.every(u=>u.role==='member'));
+  assert.equal((await request('/state',{cookie:memberCookie})).status,401);
+  const uncertain=async cookie=>{
+   const projectId=(await state(cookie)).projects[0].id;
+   const r=await request('/jobs',{cookie,key:randomUUID(),body:{kind:'image',projectId,prompt:'uncertain',expectedCost:12}});
+   const job=await terminal(cookie,r.data.jobs[0].id);
+   assert.equal(job.status,'uncertain');
+   return job.id;
+  };
+  const own=await uncertain(operator),other=await uncertain(targetCookie);
+  const pending=(await request('/admin/uncertain',{cookie:operator})).data;
+  assert.deepEqual(pending.map(j=>j.id),[other]);
+  assert.ok(!('prompt' in pending[0])&&!('params' in pending[0]));
+  const release=(cookie,id)=>request('/admin/jobs/'+id+'/release',{cookie,body:{note:'verified mock failure'}});
+  assert.equal((await release(operator,own)).status,403);
+  assert.equal((await release(admin,own)).status,200);
+  assert.equal((await release(operator,other)).status,200);
+  assert.equal((await state(targetCookie)).ledger.find(l=>l.kind==='release').actor_id,memberId);
   assert.equal((await request('/admin/users/'+targetId,{cookie:operator,method:'PATCH',body:{disabled:true}})).status,200);
  });
  await t.test('upload, private file, byte range, trash and restore',async()=>{const r=await request('/assets',{cookie:alice,body:{projectId:pid,name:'reference.png',data:png}});assert.equal(r.status,201,JSON.stringify(r.data));asset=r.data;assert.equal((await request('/assets/'+asset.id+'/file',{cookie:bob})).status,404);assert.equal((await request('/assets/'+asset.id+'/file',{cookie:alice})).data.length,Buffer.from(png,'base64').length);const range=await fetch(base+asset.url,{headers:{cookie:alice,range:'bytes=0-7'}});assert.equal(range.status,206);assert.equal((await range.arrayBuffer()).byteLength,8);await request('/assets/'+asset.id,{cookie:alice,method:'PATCH',body:{deleted:true}});assert.equal((await request('/assets/'+asset.id+'/file',{cookie:alice})).status,404);await request('/assets/'+asset.id,{cookie:alice,method:'PATCH',body:{deleted:false,name:'renamed.png'}});assert.equal((await request('/assets',{cookie:alice})).data[0].name,'renamed.png');});

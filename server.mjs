@@ -281,7 +281,7 @@ const server=http.createServer(async(req,res)=>{
      const b=await body(req);
      if(['preview','run'].includes(match[2])||b.provider==='muse')await inspectMuse();
      const current=store.owned('canvases',uid,c.id),doc=validateCanvas(JSON.parse(current.document));
-     const directHash=match[2]==='direct'?digest([c.id,b.version,b.instruction,b.selected,b.provider,b.autoApply,b.expectedCost,...(b.assetIds!==undefined?[b.assetIds]:[])]):null;
+     const directHash=match[2]==='direct'?digest([c.id,b.version,b.instruction,b.selected,b.provider,b.autoApply,b.expectedCost,...(b.assetIds!==undefined?[b.assetIds]:[]),...(b.model!==undefined&&b.provider!=='muse'&&b.provider!=='local'?[{model:b.model}]:[])]):null;
      if(directHash){
       const prior=store.get('SELECT * FROM jobs WHERE user_id=? AND idempotency_key=?',uid,keyOf(req));
       if(prior){
@@ -302,7 +302,7 @@ const server=http.createServer(async(req,res)=>{
       const selected=new Set(b.selected??[]),local=b.provider==='local';
       check(!store.owned('projects',uid,c.project_id).archived,409,'项目已归档');
       const input=local?{kind:'agent',model:'本地指令',prompt:instruction,params:{provider:'local'},projectId:c.project_id,cost:0}
-       :jobInput(uid,{kind:'agent',provider:b.provider,projectId:c.project_id,prompt:instruction});
+       :jobInput(uid,{kind:'agent',provider:b.provider,model:b.provider==='muse'?undefined:b.model,projectId:c.project_id,prompt:instruction});
       if(b.assetIds!==undefined){
        const assets=referenceAssets(store,uid,c.project_id,b.assetIds);
        check(assets.length>0&&b.autoApply===true,400,'请附加素材并启用同步到画布');
@@ -337,26 +337,45 @@ const server=http.createServer(async(req,res)=>{
     }
    }
    if(path.startsWith('/api/admin/')){
-    check(user.role==='admin'||user.role==='operator',403,'需要管理员或运营权限');
-    if(path==='/api/admin/users'&&method==='GET')return json(res,200,store.all('SELECT id,username,role,disabled,credits,held,created_at FROM users ORDER BY created_at'));
+    const isAdmin=user.role==='admin';
+    check(isAdmin||user.role==='operator',403,'需要管理员或运营权限');
+    const supportBody=async()=>{
+     const b=await body(req),current=session(req);
+     check(current?.id===uid&&current.role===user.role,403,'权限已变化，请重新登录');
+     return b;
+    };
+    if(path==='/api/admin/users'&&method==='GET')return json(res,200,store.all('SELECT id,username,role,disabled,credits,held,created_at FROM users WHERE ? OR role=? ORDER BY created_at',isAdmin?1:0,'member'));
     if(path==='/api/admin/users'&&method==='POST'){check(user.role==='admin',403,'只有管理员可以创建账号');const b=await body(req),username=string(b.username,'账号',32,2);check(/^[a-zA-Z0-9_-]+$/.test(username),400,'账号只允许字母、数字、下划线和横线');check(!store.get('SELECT id FROM users WHERE username=?',username),409,'账号已存在');const amount=Number(b.credits||0);check(Number.isSafeInteger(amount)&&amount>=0&&amount<=1000000,400,'额度无效');return json(res,201,store.createUser(username,await passwordHash(string(b.password,'密码',128,10)),'member',amount));}
     match=path.match(/^\/api\/admin\/users\/([^/]+)(?:\/(credits))?$/);
-    if(match){const target=store.user(match[1]);check(target,404,'用户不存在');const b=await body(req);
+    if(match){const b=await supportBody(),target=store.user(match[1]);check(target,404,'用户不存在');
      if(method==='POST'&&match[2]==='credits'){if(user.role==='operator')check(target.role==='member',403,'运营只能调整平台用户积分');const amount=Number(b.amount);check(Number.isSafeInteger(amount)&&amount>0&&amount<=1000000,400,'额度必须为 1–1000000 的整数');return json(res,200,store.grant(target.id,amount,keyOf(req),uid,string(b.note,'发放说明',200)));}
      if(method==='PATCH'&&!match[2]){
       if(b.role!==undefined){check(user.role==='admin',403,'只有管理员可以调整角色');check(target.id!==uid&&target.role!=='admin',403,'不能调整当前账号或其他管理员的角色');check(['member','operator'].includes(b.role),400,'角色无效');store.tx(()=>{store.run('UPDATE users SET role=? WHERE id=?',b.role,target.id);store.run('DELETE FROM sessions WHERE user_id=?',target.id);});return json(res,200,store.user(target.id));}
       if(user.role==='operator')check(target.role==='member',403,'运营只能管理平台用户');check(target.id!==uid&&target.role!=='admin',403,'不能停用当前账号或管理员');check(typeof b.disabled==='boolean',400,'缺少账号状态');store.tx(()=>{store.run('UPDATE users SET disabled=? WHERE id=?',b.disabled?1:0,target.id);store.run('DELETE FROM sessions WHERE user_id=?',target.id);});return json(res,200,store.user(target.id));
      }
     }
-    if(path==='/api/admin/uncertain'&&method==='GET')return json(res,200,safeJobs(store.all("SELECT * FROM jobs WHERE status='uncertain' ORDER BY created_at LIMIT 100")));
-    if(path.startsWith('/api/admin/models/'))check(user.role==='admin',403,'只有管理员可以管理模型');
-    if(path==='/api/admin/models'&&method==='GET'){check(user.role==='admin',403,'只有管理员可以管理模型');return json(res,200,publicModels(true));}
+    if(path==='/api/admin/uncertain'&&method==='GET'){
+     if(!isAdmin)return json(res,200,store.all(`SELECT j.id,j.upstream_id,j.model,j.cost,j.created_at,u.username
+      FROM jobs j JOIN users u ON u.id=j.user_id WHERE u.role='member' AND j.status='uncertain'
+      ORDER BY j.created_at LIMIT 100`));
+     return json(res,200,safeJobs(store.all("SELECT * FROM jobs WHERE status='uncertain' ORDER BY created_at LIMIT 100")));
+    }
+    match=path.match(/^\/api\/admin\/jobs\/([^/]+)\/release$/);
+    if(match&&method==='POST'){
+     const b=await supportBody(),j=store.get('SELECT * FROM jobs WHERE id=?',match[1]);
+     if(!isAdmin)check(j&&store.user(j.user_id)?.role==='member',403,'运营只能核对平台用户任务');
+     check(j?.status==='uncertain',409,'任务不在待核对状态');
+     const note=string(b.note,'核对说明',300,5);
+     store.settle(j.id,'failed',(isAdmin?'管理员':'运营')+'核对后释放测试额度：'+note,null,[],uid);
+     return json(res,200,{ok:true});
+    }
+    check(isAdmin,403,'需要管理员权限');
+    if(path==='/api/admin/models'&&method==='GET')return json(res,200,publicModels(true));
     if(path==='/api/admin/models/sync'&&method==='POST'){
      const models=await gatewayModels();
      const existing=new Set(models.map(m=>m.id));
-     const envDefaultByKind={agent:'agentModel',image:'imageModel',video:'videoModel'};
-     check(Object.entries(envDefaultByKind).every(([kind,key])=>!modelEnvDefaults[key]||existing.has(modelEnvDefaults[key])),502,'tuzi-api Key 未返回当前配置的默认模型，请检查 Key 模型权限');
-     modelCatalog=mergeModels(modelCatalog,models);saveCatalog(dataDir,modelCatalog);applyModelDefaults();return json(res,200,{...publicModels(true),synced:models.length});
+     check(Object.values(modelCatalog.defaults).every(id=>!id||existing.has(id)),502,'tuzi-api Key 未返回当前配置的默认模型，请检查 Key 模型权限');
+     modelCatalog=saveCatalog(dataDir,mergeModels(modelCatalog,models));applyModelDefaults();return json(res,200,{...publicModels(true),synced:models.length});
     }
     if(path==='/api/admin/models/test'&&method==='POST'){
      const b=await body(req),models=await gatewayModels(),idValue=string(b.model,'模型',200),found=models.find(m=>m.id===idValue);
@@ -365,16 +384,15 @@ const server=http.createServer(async(req,res)=>{
     if(path==='/api/admin/models/defaults'&&method==='PATCH'){
      const b=await body(req),next={...modelCatalog.defaults};
      for(const kind of ['agent','image','video'])if(b[kind]!==undefined){const value=string(b[kind],kind+'默认模型',200);try{ensureSelectable(modelCatalog,kind,value);}catch(error){throw new AppError(400,error.message);}next[kind]=value;}
-     modelCatalog={...modelCatalog,defaults:next};saveCatalog(dataDir,modelCatalog);applyModelDefaults();return json(res,200,publicModels(true));
+     modelCatalog=saveCatalog(dataDir,{...modelCatalog,defaults:next});applyModelDefaults();return json(res,200,publicModels(true));
     }
     match=path.match(/^\/api\/admin\/models\/([^/]+)$/);
     if(match&&method==='PATCH'){
-     const modelId=decodeURIComponent(match[1]),row=modelCatalog.models.find(m=>m.id===modelId);check(row,404,'模型不存在');const b=await body(req);
-     if(b.enabled!==undefined){check(typeof b.enabled==='boolean',400,'模型状态无效');if(!b.enabled&&Object.values(modelCatalog.defaults).includes(modelId))throw new AppError(409,'默认模型不能停用，请先切换默认模型');row.enabled=b.enabled;}
-     modelCatalog={...modelCatalog,models:modelCatalog.models.map(m=>m.id===modelId?row:m)};saveCatalog(dataDir,modelCatalog);return json(res,200,publicModels(true));
+     const b=await body(req),modelId=decodeURIComponent(match[1]),row=modelCatalog.models.find(m=>m.id===modelId);check(row,404,'模型不存在');
+     if(b.enabled!==undefined){check(typeof b.enabled==='boolean',400,'模型状态无效');if(!b.enabled&&Object.values(modelCatalog.defaults).includes(modelId))throw new AppError(409,'默认模型不能停用，请先切换默认模型');}
+     modelCatalog=saveCatalog(dataDir,{...modelCatalog,models:modelCatalog.models.map(m=>m.id===modelId?{...row,enabled:b.enabled??row.enabled}:m)});return json(res,200,publicModels(true));
     }
-    match=path.match(/^\/api\/admin\/jobs\/([^/]+)\/release$/);
-    if(match&&method==='POST'){const b=await body(req),j=store.get('SELECT * FROM jobs WHERE id=?',match[1]);check(j?.status==='uncertain',409,'任务不在待核对状态');const note=string(b.note,'核对说明',300,5);store.settle(j.id,'failed',`管理员核对后释放测试额度：${note}`);return json(res,200,{ok:true});}
+
    }
    throw new AppError(404,'接口不存在');
   }

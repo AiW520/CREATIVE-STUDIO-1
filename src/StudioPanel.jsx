@@ -122,7 +122,7 @@ function Director({upload,assets,cid,version,dirty,selected,doc,api,uid,act,chan
   if(disabled)return;
   setBusy(true);setError('');
   const snapshot=live.current;
-  const body={version,instruction:instruction.trim()||(local?'添加参考素材':'分析附件并添加到画布，说明各自适合的参考用途'),selected,expectedCost,provider,model:agentModel,autoApply:true,...(attached.length?{assetIds:attached.map(a=>a.id)}:{})};
+  const body={version,instruction:instruction.trim()||(local?'添加参考素材':'分析附件并添加到画布，说明各自适合的参考用途'),selected,expectedCost,provider,...(provider==='new-api'?{model:agentModel}:{}),autoApply:true,...(attached.length?{assetIds:attached.map(a=>a.id)}:{})};
   try{
    if(!local&&!await confirmAction((attached.length?'将发送本次附件的图片预览或视频采样帧，并在画布中绑定原素材。':'')+'将指令、画布文字、节点信息和最近五轮对话发送给 '+(museAgent&&provider==='muse'?'Muse Spark':agentModel)+'，冻结 '+expectedCost+' 测试积分。允许自动创建、连线及编辑选中节点？'))return;
    if(!fresh(snapshot))throw Error('画布已变化，请保存后重新提交。');
