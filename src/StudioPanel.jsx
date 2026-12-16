@@ -1,5 +1,6 @@
 import React,{useEffect,useRef,useState} from 'react';
-import {Paperclip,X,ArrowUp,ArrowUpRight,BookOpen,Clapperboard,Download,FileJson,Film,Layers3,List,Lock,LockOpen,MapPin,MoveDown,MoveUp,Sparkles,Table2} from 'lucide-react';
+import {Elapsed} from "./CanvasOutput.jsx";
+import {Check,ChevronRight,LoaderCircle,Play,RotateCcw,Paperclip,X,ArrowUp,ArrowUpRight,BookOpen,Clapperboard,Download,FileJson,Film,Layers3,List,Lock,LockOpen,MapPin,MoveDown,MoveUp,Sparkles,Table2} from 'lucide-react';
 import {templates,templateAvailability,skillDocument} from '../lib/templates.mjs';
 import './studio-panel.css';
 
@@ -64,7 +65,7 @@ function Attachment({asset,remove,focus}){
  </div>;
 }
 
-function Director({upload,assets,cid,version,dirty,selected,doc,api,uid,act,change,jobs,config,muse,confirmAction,create,pid,focusNodes,revertDirector,runNodes}){
+function Director({draft,submitted,restore,upload,assets,cid,version,dirty,selected,doc,api,uid,act,change,jobs,config,muse,confirmAction,create,pid,focusNodes,revertDirector,runNodes}){
  const [attached,setAttached]=useState([]),[uploading,setUploading]=useState(false),[library,setLibrary]=useState(false);
  const picker=useRef(null),uploadingRef=useRef(false);
  const [instruction,setInstruction]=useState(''),[manual,setManual]=useState('');
@@ -117,7 +118,7 @@ function Director({upload,assets,cid,version,dirty,selected,doc,api,uid,act,chan
  },[instruction]);
  useEffect(()=>{
   if(log.current)log.current.scrollTop=latest||preview||error?log.current.scrollHeight:0;
- },[latest?.id,latest?.status,preview,importing,error]);
+ },[latest?.id,latest?.status,preview,importing,error,draft?.operations?.length,version]);
  const send=async()=>{
   if(disabled)return;
   setBusy(true);setError('');
@@ -132,10 +133,15 @@ function Director({upload,assets,cid,version,dirty,selected,doc,api,uid,act,chan
     if(!created)throw Error('未创建画布，附件保留在当前项目。');
     target=created.id;body.version=created.version;
    }
+   restore();
    const signature=JSON.stringify([target,body]);
    if(request.current?.signature!==signature)request.current={signature,key:uid()};
-   await act(()=>api('/canvases/'+target+'/direct',body,'POST',request.current.key));
-   setInstruction('');setAttached([]);setLibrary(false);setPreview(null);request.current=null;
+   await act(async()=>{
+    const result=await api('/canvases/'+target+'/direct',{...body,live:true},'POST',request.current.key);
+    submitted(target,result);
+    return result;
+   });
+   setInstruction('');setAttached([]);setLibrary(false);setPreview(null);request.current=null;requestAnimationFrame(()=>input.current?.focus());
   }catch(e){setError(e.message);}finally{setBusy(false);}
  };
  const inspect=async raw=>{
@@ -168,6 +174,7 @@ function Director({upload,assets,cid,version,dirty,selected,doc,api,uid,act,chan
  return <>
   <div className="studio-panel-heading dc-header">
    <h2><Sparkles size={16}/>AI 导演</h2>
+   <span className="dc-sync">{waiting?'规划中':dirty?'待保存':cid?'已连接画布':'新对话'}</span>
    <div>{cid&&<button type="button" aria-label="导入 Codex 操作" title="导入 Codex 操作" aria-expanded={importing} onClick={()=>setImporting(!importing)}><FileJson size={16}/></button>}</div>
   </div>
   <div className="dc-log" ref={log} role="log" aria-label="导演对话">
@@ -186,6 +193,13 @@ function Director({upload,assets,cid,version,dirty,selected,doc,api,uid,act,chan
     if(raw)try{plan=parsePlan(raw);}catch{}
     const ids=exec?.targets??[];
     const generators=doc.nodes.filter(n=>ids.includes(n.id)&&['image','video'].includes(n.type)).map(n=>n.id);
+    const pending=['queued','running'].includes(job.status);
+    const opName=op=>op.tool==='connect_nodes'?'连接节点':op.tool==='update_node'?'修改节点':op.title||op.node?.title||({prompt:'提示词',image:'图片生成',video:'视频生成',output:'结果预览',shot:'镜头',scene:'场景',character:'角色',asset:'参考素材'})[op.type||op.node?.type]||'创建节点';
+    const label=id=>doc.nodes.find(n=>n.id===id)?.title||plan?.operations.find(o=>o.node?.id===id)?.node?.title||id;
+    const recentJobs=generators.map(id=>jobs.find(j=>j.params?.nodeId===id&&j.created_at>=job.created_at)).filter(Boolean);
+    const running=recentJobs.some(j=>['running','queued','blocked'].includes(j.status));
+    const complete=generators.length>0&&recentJobs.length===generators.length&&recentJobs.every(j=>j.status==='succeeded');
+    const latestOp=draft?.operations?.at(-1);
     return <div className="dc-turn" key={job.id}>
      <div className="dc-user">{job.params.attachments?.length>0&&<div className="dc-attached">{job.params.attachments.map((ref,i)=>{
       const aid=job.params.assetIds[i],node=doc.nodes.find(n=>n.id===ref.id&&n.assetId===aid);
@@ -193,18 +207,19 @@ function Director({upload,assets,cid,version,dirty,selected,doc,api,uid,act,chan
       return <Attachment key={aid} asset={asset} focus={node?()=>focusNodes([node.id]):null} remove={null}/>;
      })}</div>}{job.prompt}</div>
      <div className="dc-author"><Sparkles size={14}/>{job.params.provider==='local'?'本地指令':job.model}<time>{new Date(job.created_at).toLocaleTimeString('zh-CN',{hour:'2-digit',minute:'2-digit'})}</time></div>
-     {job.status!=='succeeded'&&<span role="status">{statusLabels[job.status]??job.status}</span>}
+     {pending?<div className="dc-thinking" role="status"><LoaderCircle size={15}/><span>{latestOp?opName(latestOp)+' · 已规划 '+draft.operations.length+' 项':draft?.stage==='planning'?'正在编排方案':job.status==='queued'?'任务排队中':'正在分析你的需求'}</span><Elapsed since={job.created_at}/></div>:
+      job.status!=='succeeded'&&<span role="status">{statusLabels[job.status]??job.status}</span>}
      {job.error&&<p className="studio-panel-error">{job.error}</p>}
      {raw&&<p className="dc-answer">{plan?plan.summary:raw}</p>}
      {exec?.message&&<p className="studio-panel-warning">未修改画布 · {exec.message}</p>}
      {plan?.operations.length>0&&<details className="dc-tools">
-      <summary>{applied?'已执行 '+exec.count+' 项操作 · v'+exec.version:'查看 '+plan.operations.length+' 项操作'}</summary>
-      <ul className="studio-panel-ops">{plan.operations.map((op,i)=><li key={i}>{opLabels[op.tool]} · {String(op.node?.title??op.node?.id??op.id??[op.from,op.to].join(' → '))}</li>)}</ul>
+      <summary>{applied?<><Check size={15}/>画布已更新<small>{exec.count} 项操作</small></>:<>查看 {plan.operations.length} 项操作</>}<ChevronRight size={14}/></summary>
+      <ul className="studio-panel-ops">{plan.operations.map((op,i)=><li key={i}><button type="button" disabled={!applied||!doc.nodes.some(n=>n.id===(op.node?.id||op.id||op.to))} onClick={()=>focusNodes(op.tool==='connect_nodes'?[op.from,op.to]:[op.node?.id||op.id])}>{opLabels[op.tool]} · {op.tool==='connect_nodes'?label(op.from)+' → '+label(op.to):op.tool==='create_node'?opName(op):label(op.id)}</button></li>)}</ul>
      </details>}
      <div className="studio-panel-actions">
-      {applied&&ids.some(id=>doc.nodes.some(n=>n.id===id))&&<Button onClick={()=>focusNodes(ids)}>定位节点</Button>}
-      {current&&<Button disabled={busy} onClick={()=>revert(job)}>撤销本次操作</Button>}
-      {current&&generators.length>0&&<Button disabled={busy} onClick={()=>runNodes(generators)}>预检并运行</Button>}
+      {applied&&ids.some(id=>doc.nodes.some(n=>n.id===id))&&<Button onClick={()=>focusNodes(ids)}><MapPin size={13}/>{complete?'查看结果':'定位'}</Button>}
+      {current&&<Button disabled={busy||running} onClick={()=>revert(job)} title="撤销本次画布操作"><RotateCcw size={13}/>撤销</Button>}
+      {current&&generators.length>0&&!complete&&<Button primary disabled={busy||running} onClick={()=>{restore();runNodes(generators);}}><Play size={13}/>{running?'生成中':generators.length===1?(doc.nodes.find(n=>n.id===generators[0]).type==='image'?'生成图片':'生成视频'):'运行 '+generators.length+' 个节点'}</Button>}
       {(!exec||exec.state==='review')&&plan?.operations.length>0&&job.params.canvasVersion===version&&<Button disabled={busy||dirty} onClick={()=>inspect(raw)}>校验并预览</Button>}
       {(job.error||exec?.message)&&<Button onClick={()=>suggest(job.prompt)}>重新编辑</Button>}
      </div>
@@ -234,7 +249,7 @@ function Director({upload,assets,cid,version,dirty,selected,doc,api,uid,act,chan
      <span>{a.mime==='video/mp4'?'视频':'图片'}</span>
     </button>)}</div>
    </div>}
-   <div className="dc-context"><span>{selected.length?'选中 '+selected.length+' 个节点':cid?'当前画布':'发送后新建画布'}</span><span>{uploading?'正在上传…':dirty?'等待画布保存':waiting?'正在处理…':local?'本地执行 · 免费':'自动编辑 · '+expectedCost+' 积分 / 次'}</span></div>
+   <div className="dc-context"><span>{selected.length?'选中 '+selected.length+' 个节点':cid?'当前画布':'发送后新建画布'}</span><span>{uploading?'正在上传…':dirty?'等待画布保存':waiting?'正在处理…':local?'本地执行 · 免费':'导演 '+expectedCost+' 积分 / 次'}</span></div>
    {attached.length>0&&<div className="dc-attached">{attached.map(a=><Attachment key={a.id} asset={a} focus={null} remove={busy||uploading?null:()=>setAttached(attached.filter(x=>x.id!==a.id))}/>)}</div>}
    {attached.length>0&&<small className="dc-hint">{provider==='muse'?'请切换默认模型识别素材':local?'本地模式只绑定素材，不分析内容':'发送后同步参考节点 · 视频抽取 4 帧分析'}</small>}
    <input type="file" hidden className="dc-file" ref={picker} aria-label="上传导演附件" accept="image/png,image/jpeg,image/webp,video/mp4" multiple onChange={e=>{attach(Array.from(e.target.files));e.target.value='';}}/>

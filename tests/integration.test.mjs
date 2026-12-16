@@ -13,10 +13,18 @@ import {publicIP,download} from '../lib/media.mjs';
 const png='iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIHWP4z8DwHwAFgAI/ScLbtAAAAABJRU5ErkJggg==';
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 test('persistent accounts, jobs, ledger and isolated assets',async t=>{
+ const streamGate=Promise.withResolvers();
  const dir=await mkdtemp(join(tmpdir(),'muse-integration-'));let child,logs='',posts=0,videoPolls=0,editCalls=0;const captured=[];const mock=http.createServer(async(req,res)=>{let raw='';for await(const b of req)raw+=b;let data;try{data=JSON.parse(raw)}catch{}res.setHeader('content-type','application/json');
   if(req.method==='POST'){posts++;captured.push({path:req.url,data,raw});}
   if(req.url==='/v1/models')return res.end(JSON.stringify({data:[{id:'gpt-4o-mini',object:'model',owned_by:'openai'},{id:'gpt-image-1',object:'model',owned_by:'openai'},{id:'gpt-image-2',object:'model',owned_by:'openai'},{id:'MiniMax-H3'},{id:'mock-video'},{id:'alt-chat'},{id:'invalid model'}]}));
   if(req.url==='/v1/images/edits'){editCalls++;assert.match(req.headers['content-type'],/^multipart\/form-data; boundary=/);assert.match(raw,/name="image"; filename=/);return res.end(JSON.stringify({data:[{b64_json:png}]}));}
+  if(req.url==='/v1/chat/completions'&&data?.stream){
+   const chunk=content=>'data: '+JSON.stringify({choices:[{delta:{content}}]})+'\n\n';
+   res.writeHead(200,{'content-type':'text/event-stream'});
+   res.write(chunk('{"operations":[{"tool":"create_node","node":{"id":"sky","type":"prompt","x":40,"y":40,"text":"星辰"}}'));
+   await streamGate.promise;
+   return res.end(chunk('],"summary":"完成"}')+'data: [DONE]\n\n');
+  }
   if(req.url==='/v1/chat/completions')return res.end(JSON.stringify({choices:[{message:{content:JSON.stringify({summary:'Plan',images:[{title:'first',prompt:'from-agent'}]})}}]}));
   if(req.url==='/v2/video_generation'){assert.equal(data.model,'MiniMax-H3');assert.equal(data.content[0].type,'text');return res.end(JSON.stringify({task_id:'video-test'}));}
   if(req.url.startsWith('/v2/query/video_generation/')){videoPolls++;return res.end(JSON.stringify({task:{status:'failed',error:{message:'video rejected'}}}));}
@@ -231,6 +239,44 @@ test('persistent accounts, jobs, ledger and isolated assets',async t=>{
   const before=await state(admin);
   assert.equal((await submitImage({size:'16:9'})).status,400);
   assert.equal((await state(admin)).ledger.length,before.ledger.length);
+ });
+ await t.test('director stream previews before commit and publishes the saved version without user interaction',async()=>{
+  const projectId=(await state(admin)).projects[0].id;
+  const c=await request('/canvases',{cookie:admin,body:{name:'live',projectId}});
+  const path='/canvases/'+c.data.id;
+  assert.equal((await request(path+'/events',{cookie:alice})).status,404);
+  const key=randomUUID(),body={version:1,instruction:'live',provider:'new-api',expectedCost:2,autoApply:true,live:true};
+  const submitted=await request(path+'/direct',{cookie:admin,key,body});
+  assert.equal(submitted.status,202);
+  const id=submitted.data.jobs[0].id,abort=new AbortController();
+  const timer=setTimeout(()=>abort.abort(),4000);
+  let draft=false,settled=false;
+  try{
+   const r=await fetch(base+'/api'+path+'/events',{headers:{cookie:admin},signal:abort.signal});
+   assert.equal(r.status,200);
+   let buf='';
+   for await(const data of r.body.pipeThrough(new TextDecoderStream())){
+    const lines=(buf+data).split('\n\n');buf=lines.pop();
+    for(const line of lines){
+     const event=JSON.parse(line.slice(6));
+     if(event.jobId!==id)continue;
+     if(event.preview?.operations.length===1){
+      draft=true;
+      assert.equal((await request(path,{cookie:admin})).data.document.nodes.length,0);
+      streamGate.resolve();
+     }
+     if(!event.preview)settled=true;
+    }
+    if(settled)break;
+   }
+  }finally{clearTimeout(timer);abort.abort();streamGate.resolve();}
+  assert.ok(draft&&settled);
+  const status=(await request(path+'/status?version=1',{cookie:admin})).data;
+  assert.equal(status.canvas.version,2);
+  assert.equal(status.canvas.document.nodes[0].id,'sky');
+  assert.equal(status.jobs[0].result.execution.state,'applied');
+  assert.equal((await request(path+'/status?version=2',{cookie:admin})).data.canvas,undefined);
+  assert.equal((await request(path+'/direct',{cookie:admin,key,body})).data.jobs[0].id,id);
  });
  await t.test('dedicated tuzi image gateway handles a canvas run once and never replays a lost response on shared routes',async()=>{
   await stop();

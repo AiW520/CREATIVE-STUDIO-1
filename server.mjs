@@ -258,7 +258,7 @@ const server=http.createServer(async(req,res)=>{
    }
    if(path==='/api/ledger'&&method==='GET'){const offset=Math.max(0,Math.min(100000,Number(url.searchParams.get('offset'))||0));return json(res,200,store.all('SELECT * FROM ledger WHERE user_id=? ORDER BY rowid DESC LIMIT 100 OFFSET ?',uid,offset));}
    if(path==='/api/canvases'&&method==='POST'){const b=await body(req);store.owned('projects',uid,b.projectId);check(store.get('SELECT count(*) n FROM canvases WHERE user_id=?',uid).n<100,400,'最多 100 张画布');const cid=id(),doc=validateCanvas(b.document||{nodes:[],edges:[]});store.run('INSERT INTO canvases VALUES(?,?,?,?,?,?,?)',cid,uid,b.projectId,string(b.name,'画布名称',80),JSON.stringify(doc),1,now());return json(res,201,{...store.owned('canvases',uid,cid),document:doc});}
-   match=path.match(/^\/api\/canvases\/([^/]+)(?:\/(run|preview|tools|direct|status|control|film|history))?$/);
+   match=path.match(/^\/api\/canvases\/([^/]+)(?:\/(run|preview|tools|direct|events|status|control|film|history))?$/);
    if(match){const c=store.owned('canvases',uid,match[1]);
     if(method==='GET'&&!match[2])return json(res,200,{...c,document:JSON.parse(c.document)});
     if(method==='GET'&&match[2]==='history'){
@@ -271,9 +271,42 @@ const server=http.createServer(async(req,res)=>{
     }
     if(method==='GET'&&match[2]==='film')return await exportFilm(store,c,JSON.parse(c.document),res,config.mediaDir,url.searchParams.get('timeline'));
     if(method==='PATCH'&&!match[2]){const b=await body(req);return json(res,200,saveCanvas(c,validateCanvas(b.document),b.version));}
+    if(method==='GET'&&match[2]==='events'){
+     let pending,flushTimer;
+     const send=event=>{
+      if(res.destroyed||res.writableEnded)return;
+      if(res.writableNeedDrain||session(req)?.id!==uid){res.end();return;}
+      res.write('data: '+JSON.stringify(event)+'\n\n');
+     };
+     const unsubscribe=worker.subscribe(c.id,event=>{
+      if(event.preview){
+       pending=event;
+       flushTimer??=setTimeout(()=>{flushTimer=null;send(pending);},50);
+      }else{
+       if(pending?.jobId===event.jobId){clearTimeout(flushTimer);flushTimer=null;}
+       send(event);
+      }
+     });
+     check(unsubscribe,429,'画布订阅过多，请稍后再试');
+     res.writeHead(200,{'content-type':'text/event-stream','cache-control':'no-store, no-transform','x-accel-buffering':'no'});
+     send({cid:c.id,ready:true});
+     const heartbeat=setInterval(()=>send({heartbeat:true}),15000);
+     res.once('close',()=>{unsubscribe();clearTimeout(flushTimer);clearInterval(heartbeat);});
+     return;
+    }
     if(method==='GET'&&match[2]==='status'){
-     const rows=canvasJobs(store,c);
-     return json(res,200,{paused:[...new Set(rows.filter(j=>j.status==='queued'&&JSON.parse(j.params).paused).map(j=>JSON.parse(j.params).runId))],stale:canvasStaleIds(JSON.parse(c.document),rows),jobs:safeJobs([...new Set([...rows.slice(0,100),...rows.filter(j=>j.kind==='agent').slice(0,50)])])});
+     const rows=canvasJobs(store,c),document=JSON.parse(c.document);
+     const changed=url.searchParams.has('version')&&Number(url.searchParams.get('version'))!==c.version;
+     // Old results stay visible even after many newer director turns or reruns.
+     const remaining=new Set(document.nodes.filter(n=>n.type==='video'||n.type==='image').map(n=>n.id));
+     const visible=new Set([...rows.slice(0,100),...rows.filter(j=>j.kind==='agent').slice(0,50)]);
+     const paused=new Set();
+     for(const row of rows){
+      const p=JSON.parse(row.params);
+      if(remaining.delete(p.nodeId)||['running','queued'].includes(row.status))visible.add(row);
+      if(p.paused&&row.status==='queued')paused.add(p.runId);
+     }
+     return json(res,200,{...(changed?{canvas:{...c,document}}:{}),paused:[...paused],stale:canvasStaleIds(document,rows),jobs:safeJobs(rows.filter(j=>visible.has(j)))});
     }
     if(method==='POST'&&match[2]==='control'){
      const b=await body(req);check(typeof b.runId==='string'&&['pause','resume','cancel'].includes(b.action),400,'工作流指令无效');
@@ -326,7 +359,7 @@ const server=http.createServer(async(req,res)=>{
        const result=JSON.parse(j.result);
        return {instruction:j.prompt.slice(0,1200),response:result.text.slice(0,2400),execution:result.execution?.state??'preview'};
       });
-      Object.assign(input.params,{director:true,autoApply:b.autoApply===true,directHash,selected:[...selected],canvasId:c.id,canvasVersion:current.version,
+      Object.assign(input.params,{director:true,...(b.live===true&&!local&&b.provider!=='muse'?{live:true}:{}),autoApply:b.autoApply===true,directHash,selected:[...selected],canvasId:c.id,canvasVersion:current.version,
        ...(!local?{context:directorContext(doc,selected),history}:{})});
       return json(res,202,enqueue(uid,[input],keyOf(req),b.expectedCost));
      }

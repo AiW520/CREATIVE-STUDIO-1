@@ -1,22 +1,22 @@
 import React,{useCallback,useEffect,useMemo,useRef,useState} from 'react';
 import {
- Bot, ChevronDown, Clipboard, Copy, Crosshair, Download, Group, Image as ImageIcon,
+ Bot, Pin, Sparkles, ChevronDown, Clipboard, Copy, Crosshair, Download, Group, Image as ImageIcon,
  LayoutGrid, Link2, ListTree, Maximize, Minimize, Minus, Play, Plus, Redo2,
  Save, Scan, Trash2, Undo2, Upload, Video, Workflow, X,
 } from 'lucide-react';
 import {skillDocument} from '../lib/templates.mjs';
 import DirectorDock from './DirectorDock.jsx';
 import StudioPanel,{templates,templateAvailability} from './StudioPanel.jsx';
+import {W,H,nodeHeight,nodeWidth,bounds,generated,canvasScene,frameScope} from './canvas-layout.mjs';
+import {OutputFrame,AssetViewer,LivePlan} from './CanvasOutput.jsx';
 import './studio-canvas.css';
+import './canvas-live.css';
 
 const EMPTY={nodes:[],edges:[]};
 const starter={
  nodes:[{id:'prompt',type:'prompt',x:60,y:100,text:''},{id:'image',type:'image',x:400,y:100,size:'auto'},{id:'output',type:'output',x:740,y:100}],
  edges:[{from:'prompt',to:'image'},{from:'image',to:'output'}]
 };
-const W=232,H=200;
-// Reserve preview space before media finishes loading so fitting stays stable.
-const nodeHeight=n=>n.type==='asset'?320:n.type==='video'?400:n.type==='image'?340:n.type==='output'?220:H;
 const DEFAULT_VIEW={x:38,y:38,z:.86};
 const TITLES={
  prompt:'提示词',asset:'参考素材',image:'生成图片',video:'生成视频',output:'结果预览',
@@ -27,7 +27,6 @@ const TITLES={
  review:'镜头审核',timeline:'时间线',export:'导出',
 };
 const STATUS={queued:'排队中',running:'生成中',succeeded:'已完成',failed:'失败',cancelled:'已取消',uncertain:'待核对',blocked:'等待依赖',stale:'待更新'};
-const generated=n=>n&&['image','video'].includes(n.type);
 const sources=n=>!generated(n)&&!['output','group','review','timeline','export'].includes(n.type);
 const members=n=>n.type==='group'?String(n.fields?.members||'').split(',').filter(Boolean):[];
 const clamp=(v,min,max)=>Math.min(max,Math.max(v,min));
@@ -38,12 +37,6 @@ function Tool({label,icon:Icon,children,primary=false,...rest}){
  return <button type="button" title={label} aria-label={label} className={`sc-tool ${primary?'sc-primary':''} ${children?'sc-labelled':''}`} {...rest}>
   {Icon&&<Icon size={16} aria-hidden/>}{children}
  </button>;
-}
-
-function bounds(nodes){
- if(!nodes.length)return {x:0,y:0,w:W,h:H};
- const x=Math.min(...nodes.map(n=>n.x)),y=Math.min(...nodes.map(n=>n.y));
- return {x,y,w:Math.max(...nodes.map(n=>n.x))+W-x,h:Math.max(...nodes.map(n=>n.y+nodeHeight(n)))-y};
 }
 
 function arrangeDocument(doc,ids){
@@ -118,7 +111,7 @@ export default function StudioCanvas(ctx){
  const [view,setView]=useState(DEFAULT_VIEW),[viewport,setViewport]=useState({w:900,h:550});
  const [marquee,setMarquee]=useState(null),[panelOpen,setPanelOpen]=useState(true);
  const [expanded,setExpanded]=useState(false),[palette,setPalette]=useState(false),[context,setContext]=useState(null);
- const [muse,setMuse]=useState({models:[],online:false}),[status,setStatus]=useState(/** @type {{stale?:string[],paused?:string[]}} */ ({})),[busy,setBusy]=useState(false);
+ const [muse,setMuse]=useState({models:[],online:false}),[status,setStatus]=useState(/** @type {{stale?:string[],paused?:string[],canvas?:any}} */ ({})),[busy,setBusy]=useState(false);
  const [canvasJobsSnapshot,setCanvasJobsSnapshot]=useState(null);
  const history=useRef({past:[],future:[]}),[historyTick,setHistoryTick]=useState(0);
  const [clipboardReady,setClipboardReady]=useState(false),clipboard=useRef(null);
@@ -192,31 +185,82 @@ export default function StudioCanvas(ctx){
   return [...map.values()].sort((a,b)=>String(b.created_at).localeCompare(String(a.created_at)));
  },[jobs,cid,canvasJobsSnapshot]);
  const canvasJobs=useMemo(()=>contextJobs.filter(j=>j.params?.nodeId),[contextJobs]);
+ const [previewEvent,setPreviewEvent]=useState(null),[arrived,setArrived]=useState([]);
+ const [viewer,setViewer]=useState(null);
+ const syncSeq=useRef(0);
+ const scene=useMemo(()=>canvasScene(doc),[doc]);
+ function acceptJobs(id,result){
+  if(workingCid.current!==id||!result.jobs?.length)return;
+  setCanvasJobsSnapshot(old=>{
+   const map=new Map((old?.id===id?old.jobs:[]).map(j=>[j.id,j]));
+   for(const j of result.jobs)if(!map.has(j.id)||map.get(j.id).updated_at<=j.updated_at)map.set(j.id,j);
+   return {id,jobs:[...map.values()]};
+  });
+ }
  async function syncStatus(id=cid){
-  if(!id)return;
+  if(!id||workingCid.current!==id)return;
+  const seq=++syncSeq.current;
   try{
-   const result=await api(`/canvases/${id}/status`);
-   if(workingCid.current===id){
+   const result=await api('/canvases/'+id+'/status?version='+workingVersion.current);
+   if(workingCid.current===id&&syncSeq.current===seq){
     setStatus(result);
     if(Array.isArray(result.jobs))setCanvasJobsSnapshot({id,jobs:result.jobs});
    }
   }catch{}
  }
- const jobState=jobs.filter(j=>j.params?.canvasId===cid).map(j=>`${j.id}:${j.status}`).join('|');
+ function submitted(id,result){
+  if(id!==workingCid.current)return;
+  acceptJobs(id,result);
+  syncStatus(id);
+ }
+ const jobState=jobs.filter(j=>j.params?.canvasId===cid).map(j=>j.id+':'+j.status).join('|');
  useEffect(()=>{syncStatus(cid);},[cid,version,jobState]);
  const hasActive=contextJobs.some(j=>['queued','running','blocked'].includes(j.status));
+ const planning=contextJobs.find(j=>j.params?.director&&['queued','running'].includes(j.status));
+ const draft=planning&&previewEvent?.jobId===planning.id?previewEvent.preview:null;
  useEffect(()=>{
   if(!cid||!hasActive)return;
-  const timer=setInterval(()=>syncStatus(cid),3500);
-  return()=>clearInterval(timer);
+  const stream=typeof EventSource==='undefined'?null:new EventSource('/api/canvases/'+cid+'/events');
+  let connected=false,timer,valid=true;
+  const fallback=()=>{
+   clearTimeout(timer);
+   timer=setTimeout(()=>{if(valid){syncStatus(cid);fallback();}},connected?10000:1500);
+  };
+  if(stream){
+   stream.onmessage=e=>{
+    if(!valid||workingCid.current!==cid)return;
+    const event=JSON.parse(e.data);
+    if(event.heartbeat||event.cid!==cid)return;
+    if(event.preview){setPreviewEvent(event);return;}
+    if(event.ready){connected=true;fallback();}
+    syncStatus(cid);
+    if(!event.ready)ctx.refresh().catch(()=>{});
+   };
+   stream.onerror=()=>{connected=false;fallback();};
+  }
+  const wake=()=>{if(!document.hidden)syncStatus(cid);};
+  document.addEventListener('visibilitychange',wake);fallback();
+  return()=>{valid=false;stream?.close();clearTimeout(timer);document.removeEventListener('visibilitychange',wake);};
  },[cid,hasActive]);
+ useEffect(()=>{
+  if(!arrived.length)return;
+  const timer=setTimeout(()=>setArrived([]),1400);
+  return()=>clearTimeout(timer);
+ },[arrived]);
  useEffect(()=>{
   const el=board.current;
   if(!el)return;
-  const sync=()=>{if(el.clientWidth&&el.clientHeight)setViewport({w:el.clientWidth,h:el.clientHeight});};
+  let lastWidth=el.clientWidth;
+  const sync=()=>{
+   if(!el.clientWidth||!el.clientHeight)return;
+   const size={w:el.clientWidth,h:el.clientHeight};
+   setViewport(size);
+   if((lastWidth>550)!==(size.w>550)&&!gesture.current)fit(working.current.nodes,size,working.current);
+   lastWidth=size.w;
+  };
   sync();
   if(working.current.nodes.length&&working.current.nodes.length<=24){
-   fit(working.current.nodes,{w:el.clientWidth,h:el.clientHeight});
+   fit(working.current.nodes,{w:el.clientWidth,h:el.clientHeight},working.current);
   }
   const observer=new ResizeObserver(sync);observer.observe(el);
   return()=>observer.disconnect();
@@ -245,17 +289,23 @@ export default function StudioCanvas(ctx){
   el.addEventListener('wheel',onWheel,{passive:false});
   return()=>el.removeEventListener('wheel',onWheel);
  },[cid,viewport]);
- function fit(nodes=doc.nodes,area=viewport){
+ function fit(nodes=doc.nodes,area=viewport,source=doc){
+  if(nodes.length){
+   const layout=source===doc?scene:canvasScene(source);
+   nodes=frameScope(layout,nodes.map(n=>n.id));
+  }
   if(!nodes.length){setView(DEFAULT_VIEW);return;}
-  const b=bounds(nodes),z=clamp(Math.min((area.w-100)/b.w,(area.h-100)/b.h),.18,1.2);
+  const b=bounds(nodes),z=clamp(Math.min((area.w-62)/b.w,(area.h-74)/b.h),.18,1.18);
   setView({x:(area.w-b.w*z)/2-b.x*z,y:(area.h-b.h*z)/2-b.y*z,z});
  }
  function focusNodes(ids,document=working.current){
   const nodes=document.nodes.filter(n=>ids.includes(n.id));
   setSelected(nodes.map(n=>n.id));setLinkFrom('');
-  fit(nodes.length?nodes:document.nodes);
+  fit(nodes.length?nodes:document.nodes,viewport,document);
  }
- const synced=canvases.find(c=>c.id===cid);
+ const listedCanvas=canvases.find(c=>c.id===cid);
+ const synced=status.canvas?.id===cid&&status.canvas.version>=(listedCanvas?.version||0)?status.canvas:listedCanvas;
+ const [gestureTick,endGesture]=useState(0);
  useEffect(()=>{
   if(!synced||synced.version<=workingVersion.current||dirty||saving||gesture.current||working.current!==doc)return;
   const applied=contextJobs.find(j=>j.result?.execution?.state==='applied'&&j.result.execution.version===synced.version);
@@ -264,8 +314,10 @@ export default function StudioCanvas(ctx){
   else history.current={past:[],future:[]};
   workingVersion.current=synced.version;setVersion(synced.version);
   optimistic.current.set(cid,synced);setDocument(synced.document);
+  ctx.onCanvasSaved?.(synced);
+  setArrived(applied.result.execution.targets);
   focusNodes(applied.result.execution.targets,synced.document);
- },[synced,contextJobs,dirty,saving,doc,cid,historyTick,selected,view]);
+ },[synced,contextJobs,dirty,saving,doc,cid,historyTick,gestureTick]);
  function selectNode(id){
   const n=working.current.nodes.find(x=>x.id===id);
   if(!n)return;
@@ -317,7 +369,7 @@ export default function StudioCanvas(ctx){
   if(!keepComposer&&workingCid.current!==c?.id)setDirectorSession(n=>n+1);
   workingCid.current=c?.id||'';workingVersion.current=c?.version||0;
   setCid(workingCid.current);setVersion(workingVersion.current);
-  setDocument(c?.document||EMPTY);setDirty(false);setSaveError('');setSelected([]);setLinkFrom('');setStatus({});
+  setDocument(c?.document||EMPTY);setDirty(false);setSaveError('');setSelected([]);setLinkFrom('');setStatus({});setPreviewEvent(null);setArrived([]);setViewer(null);
   history.current={past:[],future:[]};setHistoryTick(n=>n+1);setView(DEFAULT_VIEW);runAttempt.current=null;
   recover(c);
  }
@@ -336,9 +388,9 @@ export default function StudioCanvas(ctx){
   const title=name||await ask('画布名称','新的创作画布');
   if(!title)return;
   try{
-   const c=await act(()=>api('/canvases',{name:title,projectId:pid,document:document||EMPTY}),'已创建画布');
+   const c=await act(()=>api('/canvases',{name:title,projectId:pid,document:document||EMPTY}),document?.nodes?.length?'已创建画布':'');
    // The first send creates a canvas before /direct. Keep its draft and idempotency key until acknowledged.
-   optimistic.current.set(c.id,c);show(c,!workingCid.current);if(c.document.nodes.length)fit(c.document.nodes);
+   optimistic.current.set(c.id,c);show(c,!workingCid.current);if(c.document.nodes.length)fit(c.document.nodes,viewport,c.document);
    return c;
   }catch{}
   }finally{creating.current=false;}
@@ -475,7 +527,7 @@ export default function StudioCanvas(ctx){
  function pointerEnd(e){
   const g=gesture.current;
   if(!g)return;
-  gesture.current=null;
+  gesture.current=null;endGesture(x=>x+1);
   if(g.mode==='nodes'&&g.moved&&!equal(g.doc,working.current)){
    pushHistory(g.doc);setDirty(true);stash(workingCid.current,workingVersion.current,working.current);
   }
@@ -535,7 +587,16 @@ export default function StudioCanvas(ctx){
     throw new Error('确认期间画布有修改，请重新预检');
    const request={...options,expectedCost:preview.cost},signature=JSON.stringify({cid,request});
    if(runAttempt.current?.signature!==signature)runAttempt.current={signature,key:uid()};
-   await act(()=>api(`/canvases/${cid}/run`,request,'POST',runAttempt.current.key),'任务已提交');
+   await act(async()=>{
+    const result=await api(`/canvases/${cid}/run`,request,'POST',runAttempt.current.key);
+    submitted(cid,result);
+    if(workingCid.current===cid&&working.current===validatedSnapshot){
+     const targets=result.jobs.map(j=>j.params.nodeId);
+     const related=new Set([...targets,...doc.edges.filter(e=>targets.includes(e.from)&&byId.get(e.to)?.type==='output').map(e=>e.to)]);
+     fit(doc.nodes.filter(n=>related.has(n.id)||doc.edges.some(e=>e.from===n.id&&targets.includes(e.to))));
+    }
+    return result;
+   });
    runAttempt.current=null;syncStatus();
   }catch(e){notify(e.message);}finally{busyGuard.current=false;setBusy(false);}
  }
@@ -558,27 +619,25 @@ export default function StudioCanvas(ctx){
   return map;
  },[canvasJobs]);
  const selectedSet=new Set(selected),stale=new Set(status.stale||[]),paused=new Set(status.paused||[]);
- const hidden=new Set(doc.nodes.filter(n=>n.type==='group'&&n.fields?.collapsed==='true').flatMap(members).filter(id=>byId.get(id)?.type!=='group'));
+ const {hidden}=scene;
  const left=-view.x/view.z-180,top=-view.y/view.z-H-180,right=(viewport.w-view.x)/view.z+180,bottom=(viewport.h-view.y)/view.z+180;
- const rendered=doc.nodes.filter(n=>!hidden.has(n.id)&&(gesture.current?.ids?.has(n.id)||n.x+W>=left&&n.x<=right&&n.y+nodeHeight(n)>=top&&n.y<=bottom));
+ const rendered=scene.nodes.filter(n=>!hidden.has(n.id)&&(gesture.current?.ids?.has(n.id)||n.x+nodeWidth(n)>=left&&n.x<=right&&n.y+nodeHeight(n)>=top&&n.y<=bottom));
  const runs=[...new Set(canvasJobs.map(j=>j.params.runId).filter(Boolean))].filter(id=>paused.has(id)||canvasJobs.some(j=>j.params.runId===id&&['queued','running','blocked'].includes(j.status)));
- const minimapBounds=bounds(doc.nodes),miniScale=Math.min(140/minimapBounds.w,75/minimapBounds.h);
+ const minimapBounds=bounds(scene.nodes),miniScale=Math.min(140/minimapBounds.w,75/minimapBounds.h);
+ const outside=minimapBounds.x*view.z+view.x<0||minimapBounds.y*view.z+view.y<0||
+  (minimapBounds.x+minimapBounds.w)*view.z+view.x>viewport.w||(minimapBounds.y+minimapBounds.h)*view.z+view.y>viewport.h;
  function minimapJump(e){
   const r=e.currentTarget.getBoundingClientRect();
   const x=minimapBounds.x+((e.clientX-r.left)*152/r.width-6)/miniScale,y=minimapBounds.y+((e.clientY-r.top)*87/r.height-6)/miniScale;
   setView(v=>({...v,x:viewport.w/2-x*v.z,y:viewport.h/2-y*v.z}));
  }
  function displayStatus(j){return j.model==='doubao-seedance-2-5-260628'&&j.status==='running'&&!j.upstream_id?'提交素材审核中':paused.has(j.params.runId)&&j.status==='queued'?'已暂停':j.status==='running'&&j.params.progress!=null?'生成中 '+j.params.progress+'%':STATUS[j.status]||j.status;}
- function renderJob(job){
-  if(!job)return null;
-  return <div className="sc-result" key={job.id}>
-   <span className={'sc-status sc-status-'+job.status}>{displayStatus(job)}</span>
-   {job.error&&<details><summary>任务详情</summary><p>{job.error}</p></details>}
-   {(job.assets||[]).map(a=><Media asset={a} key={a.id}/>)}
-   {job.canResume&&<Tool label="恢复查询" onClick={()=>action(()=>api(`/jobs/${job.id}/resume`,{}),'已尝试恢复查询')}>恢复查询</Tool>}
-  </div>;
+ function pinFrame(frame){
+  if(doc.nodes.length>=240||doc.edges.length>=600){notify('画布已达到节点或连线限制');return;}
+  const id=uid();
+  change({...doc,nodes:[...doc.nodes,{id,type:'output',x:frame.x,y:frame.y}],edges:[...doc.edges,{from:frame.inputs[0],to:id}]});
+  setSelected([id]);
  }
-
  return <section className={`studio-canvas ${expanded?'sc-expanded':''}`} aria-label="无限画布">
   <header className="sc-bar">
    <div className="sc-heading"><Workflow size={20}/><h1>无限画布</h1></div>
@@ -643,7 +702,7 @@ export default function StudioCanvas(ctx){
       <Tool label="粘贴节点" icon={Clipboard} disabled={!clipboardReady} onClick={()=>paste()}/>
       <Tool label="分组选中节点" icon={Group} disabled={selected.length<2} onClick={group}/>
       <Tool label="删除选中节点" icon={Trash2} disabled={!selected.length} onClick={removeSelected}/>
-      <Tool label="自动布局" icon={Workflow} disabled={!doc.nodes.length} onClick={()=>{const next=arrangeDocument(working.current,selected);change(next);fit(selected.length?next.nodes.filter(n=>selectedSet.has(n.id)):next.nodes);}}/>
+      <Tool label="自动布局" icon={Workflow} disabled={!doc.nodes.length} onClick={()=>{const next=arrangeDocument(working.current,selected);change(next);fit(selected.length?next.nodes.filter(n=>selectedSet.has(n.id)):next.nodes,viewport,next);}}/>
       <div className="sc-bar-spacer"/>
 
       <Tool label={expanded?'退出沉浸模式':'沉浸模式'} icon={expanded?Minimize:Maximize} aria-pressed={expanded} onClick={()=>setExpanded(!expanded)}/>
@@ -654,35 +713,42 @@ export default function StudioCanvas(ctx){
       onContextMenu={e=>{if(e.target instanceof Element&&e.target.closest('textarea,select,input,video,audio,a'))return;e.preventDefault();const p=point(e);setContext({location:world(p),x:Math.max(0,Math.min(viewport.w-172,p.x)),y:Math.max(0,Math.min(viewport.h-180,p.y))});}}
       onDragOver={e=>{if(e.dataTransfer.types.includes('Files'))e.preventDefault();}}
       onDrop={e=>{if(!e.dataTransfer.files.length)return;e.preventDefault();uploadReference(e.dataTransfer.files[0],world(point(e)));}}>
-      {!doc.nodes.length&&<div className="sc-board-empty"><Workflow size={28}/><h2>空白画布</h2><p>拖入图片或视频，或告诉 AI 导演你想创作什么</p><div className="actions"><Tool label="添加第一个节点" icon={Plus} onClick={()=>setPalette(true)}>添加节点</Tool>{!cid&&<Tool label="使用起步模板" icon={Workflow} onClick={()=>create('从一个想法开始',starter)}>起步模板</Tool>}</div></div>}
+      {planning&&<LivePlan draft={draft} job={planning} labels={TITLES} doc={doc} viewport={viewport}/>}
+      {!planning&&!doc.nodes.length&&<div className="sc-board-empty"><Workflow size={28}/><h2>空白画布</h2><p>拖入图片或视频，或告诉 AI 导演你想创作什么</p><div className="actions"><Tool label="添加第一个节点" icon={Plus} onClick={()=>setPalette(true)}>添加节点</Tool>{!cid&&<Tool label="使用起步模板" icon={Workflow} onClick={()=>create('从一个想法开始',starter)}>起步模板</Tool>}</div></div>}
       <div className="sc-world" style={{transform:`translate(${view.x}px,${view.y}px) scale(${view.z})`}}>
        <svg className="sc-lines" width="1" height="1" aria-label="节点连线">
-        {doc.edges.map(e=>{
-         const a=byId.get(e.from),b=byId.get(e.to);
-         if(!a||!b||hidden.has(a.id)||hidden.has(b.id)||Math.max(a.x+W,b.x)<left||Math.min(a.x,b.x)>right||Math.max(a.y,b.y)<top||Math.min(a.y,b.y)>bottom)return null;
-         const x1=a.x+W,x2=b.x,y1=a.y+30,y2=b.y+30,curve=Math.max(60,Math.abs(x2-x1)*.42);
-         return <path key={e.from+'>'+e.to} d={`M ${x1} ${y1} C ${x1+curve} ${y1},${x2-curve} ${y2},${x2} ${y2}`}
+        {scene.edges.map(e=>{
+         const a=scene.byId.get(e.from),b=scene.byId.get(e.to);
+         if(!a||!b||hidden.has(a.id)||hidden.has(b.id)||Math.max(a.x+nodeWidth(a),b.x)<left||Math.min(a.x,b.x)>right||Math.max(a.y,b.y)<top||Math.min(a.y,b.y)>bottom)return null;
+         const x1=a.x+nodeWidth(a),x2=b.x,y1=a.y+30,y2=b.y+30,curve=Math.max(38,Math.abs(x2-x1)*.42);
+         return <path className={(e.virtual?'sc-auto-line ':'')+(arrived.includes(e.to)||arrived.includes(e.from)?'sc-line-in':'')} key={e.from+'>'+e.to} d={`M ${x1} ${y1} C ${x1+curve} ${y1},${x2-curve} ${y2},${x2} ${y2}`}
           onPointerDown={event=>event.stopPropagation()}
-          onClick={()=>change({...working.current,edges:working.current.edges.filter(x=>x.from!==e.from||x.to!==e.to)})}>
+          onClick={()=>!e.virtual&&change({...working.current,edges:working.current.edges.filter(x=>x.from!==e.from||x.to!==e.to)})}>
           <title>{`${a.title||TITLES[a.type]} → ${b.title||TITLES[b.type]} · 点击移除`}</title>
          </path>;
         })}
        </svg>
        {rendered.map(node=>{
-        const job=latestByNode.get(node.id),resultNodes=node.type==='output'?doc.edges.filter(e=>e.to===node.id).map(e=>latestByNode.get(e.from)).filter(Boolean):[];
+        const job=latestByNode.get(node.id),outputs=node.inputs?.map(id=>byId.get(id));
+        const title=node.title||(outputs?.length===1?(outputs[0].type==='video'?'视频结果':'图片结果'):TITLES[node.type])||node.type;
+        const fresh=arrived.includes(node.id)||node.inputs?.some(id=>arrived.includes(id));
         const reference=assets.find(a=>a.id===node.assetId);
-        return <article className={`sc-node sc-node-${node.type} ${selectedSet.has(node.id)?'sc-selected':''}`} key={node.id}
-         style={{left:node.x,top:node.y,width:W}} aria-label={node.title||TITLES[node.type]||node.type}>
-         {node.type!=='group'&&<>
+        return <article className={`sc-node sc-node-${node.type} ${outputs?'sc-output':''} ${fresh?'sc-arrival':''} ${selectedSet.has(node.id)?'sc-selected':''}`} key={node.id}
+         style={{left:node.x,top:node.y,width:nodeWidth(node)}} aria-label={title}>
+         {!node.virtual&&node.type!=='group'&&<>
           <button type="button" className="sc-port sc-port-in" aria-label={`连接到 ${node.title||TITLES[node.type]}`} title="连接输入" disabled={!linkFrom||linkFrom===node.id||node.locked} onClick={()=>connect(linkFrom,node.id)}/>
           <button type="button" className={`sc-port sc-port-out ${linkFrom===node.id?'sc-port-active':''}`} aria-label={`从 ${node.title||TITLES[node.type]} 连线`} title="连接输出" onClick={()=>setLinkFrom(linkFrom===node.id?'':node.id)}/>
          </>}
-         <header onPointerDown={e=>{if(e.target instanceof Element&&e.target.closest('button'))return;e.stopPropagation();pointerStart(e,node);}} onPointerMove={e=>{e.stopPropagation();pointerMove(e);}} onPointerUp={e=>{e.stopPropagation();pointerEnd(e);}} onPointerCancel={e=>{e.stopPropagation();pointerEnd(e);}}>
-          <strong>{node.title||TITLES[node.type]||node.type}</strong>
+         {node.virtual&&<span className="sc-port sc-port-in"/>}
+         <header onPointerDown={e=>{if(e.target instanceof Element&&e.target.closest('button'))return;e.stopPropagation();if(node.virtual){setSelected(node.inputs);return;}pointerStart(e,node);}} onPointerMove={e=>{e.stopPropagation();pointerMove(e);}} onPointerUp={e=>{e.stopPropagation();pointerEnd(e);}} onPointerCancel={e=>{e.stopPropagation();pointerEnd(e);}}>
+           {outputs?outputs[0].type==='video'?<Video size={15}/>:<ImageIcon size={15}/>:generated(node)?<Sparkles size={15}/>:null}
+          <strong title={title}>{title}</strong>
           {stale.has(node.id)&&<span className="sc-stale">待更新</span>}
-          {node.locked?<small>已锁定</small>:<button type="button" aria-label="删除节点" title="删除节点" onClick={()=>{change({nodes:working.current.nodes.filter(n=>n.id!==node.id),edges:working.current.edges.filter(e=>e.from!==node.id&&e.to!==node.id)});setSelected(selected.filter(id=>id!==node.id));}}><X size={13}/></button>}
+          {node.virtual?<button type="button" title="固定为可拖动的结果节点" aria-label="固定结果节点" onClick={()=>pinFrame(node)}><Pin size={14}/></button>:node.locked?<small>已锁定</small>:<button type="button" aria-label="删除节点" title="删除节点" onClick={()=>{change({nodes:working.current.nodes.filter(n=>n.id!==node.id),edges:working.current.edges.filter(e=>e.from!==node.id&&e.to!==node.id)});setSelected(selected.filter(id=>id!==node.id));}}><X size={13}/></button>}
          </header>
-         <div className="sc-node-body">
+         {outputs?<OutputFrame node={node} sources={outputs} latest={latestByNode} displayStatus={displayStatus}
+          open={setViewer} busy={busy||Boolean(saveError)} run={id=>run('selected',[id])}
+          resume={j=>action(()=>api('/jobs/'+j.id+'/resume',{}),'已恢复查询')}/>:<div className="sc-node-body">
           {sources(node)&&node.type!=='asset'&&<textarea aria-label={node.type==='prompt'?'节点提示词':'节点内容'} value={node.text||''} placeholder={TITLES[node.type]||'内容'} readOnly={Boolean(node.locked)} maxLength={4000} onChange={e=>update(node.id,{text:e.target.value})}/>}
           {['asset','character','costume','scene','prop','style','portrait','expression','reference'].includes(node.type)&&<>
            <select aria-label={node.type==='asset'?'节点参考素材':'节点参考图'} value={node.assetId||''} disabled={Boolean(node.locked)} onChange={e=>update(node.id,{assetId:e.target.value,...(node.type==='asset'?{text:'',fields:{media:assets.find(a=>a.id===e.target.value)?.mime.startsWith('video/')?'video':'image'}}:{})})}>
@@ -693,22 +759,22 @@ export default function StudioCanvas(ctx){
            {node.assetId&&<Media asset={reference||{mime:node.fields?.media==='video'?'video/mp4':'image/png',name:'节点参考素材',url:`/api/assets/${encodeURIComponent(node.assetId)}/file`}}/>}
           </>}
           {node.type==='asset'&&node.text&&<small>{node.text}</small>}
-          {generated(node)&&<><GenerationOptions node={node} hasClip={clipTargets.has(node.id)} config={config} muse={muse} update={patch=>update(node.id,patch)}/>{renderJob(job)}</>}
-          {node.type==='output'&&(resultNodes.length?resultNodes.map(renderJob):<small>等待生成结果</small>)}
-          {(node.type==='video'||node.type==='image')&&!job&&<small>未运行</small>}
+          {generated(node)&&<><GenerationOptions node={node} hasClip={clipTargets.has(node.id)} config={config} muse={muse} update={patch=>update(node.id,patch)}/><button type="button" className="sc-generate" disabled={busy||!!saveError||['queued','running','blocked','uncertain'].includes(job?.status)}
+            onClick={()=>run(job?.status==='succeeded'?'force':'selected',[node.id])}><Play size={13}/>{job?.status==='succeeded'?'重新生成':job&&['queued','running','blocked','uncertain'].includes(job.status)?displayStatus(job):'运行节点'}</button></>}
+          {node.type==='output'&&<small>连接图片或视频生成节点以显示结果</small>}
           {node.type==='group'&&<div className="sc-group-actions"><small>{members(node).filter(id=>byId.has(id)).length} 个节点</small>
            <Tool label={node.fields?.collapsed==='true'?'展开分组':'折叠分组'} icon={node.fields?.collapsed==='true'?Plus:Minus}
             onClick={()=>{const collapse=node.fields?.collapsed!=='true';update(node.id,{fields:{...node.fields,collapsed:String(collapse)}});if(collapse)setSelected([node.id]);}}/>
           </div>}
           {['review','timeline','export'].includes(node.type)&&<small>{node.text||node.fields?.status||TITLES[node.type]}</small>}
-         </div>
+         </div>}
         </article>;
        })}
       </div>
       {marquee&&<div className="sc-marquee" style={{left:marquee.x,top:marquee.y,width:marquee.w,height:marquee.h}}/>}
-      {doc.nodes.length>0&&<button type="button" className="sc-minimap" aria-label="画布小地图" title="小地图 · 点击定位" onClick={minimapJump}>
+      {doc.nodes.length>0&&outside&&<button type="button" className="sc-minimap" aria-label="画布小地图" title="小地图 · 点击定位" onClick={minimapJump}>
        <svg width="152" height="87" aria-hidden>
-        {doc.nodes.map(n=><rect key={n.id} x={6+(n.x-minimapBounds.x)*miniScale} y={6+(n.y-minimapBounds.y)*miniScale} width={W*miniScale} height={42*miniScale} rx="1" className={selectedSet.has(n.id)?'sc-mini-selected':''}/>)}
+        {scene.nodes.map(n=><rect key={n.id} x={6+(n.x-minimapBounds.x)*miniScale} y={6+(n.y-minimapBounds.y)*miniScale} width={nodeWidth(n)*miniScale} height={nodeHeight(n)*miniScale} rx="1" className={selectedSet.has(n.id)?'sc-mini-selected':''}/>)}
         <rect className="sc-mini-viewport" x={6+(-view.x/view.z-minimapBounds.x)*miniScale} y={6+(-view.y/view.z-minimapBounds.y)*miniScale} width={viewport.w/view.z*miniScale} height={viewport.h/view.z*miniScale}/>
        </svg>
       </button>}
@@ -731,11 +797,12 @@ export default function StudioCanvas(ctx){
      </div>
     </div>
     <DirectorDock open={panelOpen} onClose={()=>setPanelOpen(false)}>{restore=>
-     <StudioPanel {...ctx} {...{directorSession,cid,version,doc,change,selected,dirty,create,
+     <StudioPanel {...ctx} {...{directorSession,cid,version,doc,change,selected,dirty,create,submitted,draft,restore,
       selectNode:id=>{restore();selectNode(id);},focusNodes:ids=>{restore();focusNodes(ids);},
       revertDirector,runNodes:ids=>run('selected',ids),muse,jobs:contextJobs}}/>
     }</DirectorDock>
    </div>
+   {viewer&&<AssetViewer asset={viewer} close={()=>setViewer(null)}/>}
    {runs.length>0&&<div className="sc-run-strip" aria-label="工作流任务">
     {runs.map(runId=>{
      const current=canvasJobs.filter(j=>j.params.runId===runId),complete=current.filter(j=>['succeeded','failed','cancelled','uncertain'].includes(j.status)).length;

@@ -48,7 +48,7 @@ function App(){const [state,setState]=useState(null),[config,setConfig]=useState
  }
  const refresh=async()=>{try{const [s,c]=await Promise.all([api('/state'),api('/config')]);setState(s);setConfig(c);setPid(old=>s.projects.some(p=>p.id===old&&!p.archived)?old:s.projects.find(p=>!p.archived)?.id||'');}catch(e){if(e.status===401)setState(null);else throw e;}finally{setLoading(false);}};
  useEffect(()=>{refresh().catch(e=>notify(e.message));},[]);
- useEffect(()=>{if(!state?.jobs.some(j=>['queued','running'].includes(j.status)))return;const t=setInterval(()=>refresh().catch(e=>notify(e.message)),2500);return()=>clearInterval(t);},[state?.jobs.some(j=>['queued','running'].includes(j.status))]);
+ useEffect(()=>{if(!state?.jobs.some(j=>['queued','running'].includes(j.status)))return;const t=setInterval(()=>refresh().catch(e=>notify(e.message)),canvasMode?10000:2500);return()=>clearInterval(t);},[canvasMode,state?.jobs.some(j=>['queued','running'].includes(j.status))]);
  async function act(fn,message){setPending(n=>n+1);try{const result=await fn();await refresh();if(message)notify(message);return result;}catch(e){notify(e.message);if(e.status===401)setState(null);throw e;}finally{setPending(n=>n-1);}}
  const action=(fn,message)=>act(fn,message).catch(()=>{});
  async function upload(file){if(!file)return;if(!pid)throw new Error('请先创建项目');if(file.size>20*1024*1024){notify('素材不能超过 20 MB');throw new Error('素材不能超过 20 MB');}const video=file.type==='video/mp4';const b64=await new Promise((yes,no)=>{const r=new FileReader();r.onload=()=>yes(String(r.result).split(',')[1]);r.onerror=no;r.readAsDataURL(file);});return act(()=>api('/assets',{projectId:pid,name:file.name,data:b64,...(video?{kind:'video'}:{})}),'素材已保存');}
