@@ -29,7 +29,7 @@ config.muse=muse;
 const referenceVideoModel=process.env.MUSE_REFERENCE_VIDEO_MODEL===SEEDANCE?SEEDANCE:'';
 const routing=jobRouting(process.env,muse);
 if(routing.imageProvider==='muse2')config.imageModel='muse-image';
-const imageRoute=routing.pairs[routing.imageProvider];
+const imageRoute=model=>routing.destination(routing.imageProvider,'image',model);
 const gatewayAdmin=gatewayAdminUrl(process.env.MUSE_GATEWAY_ADMIN_URL);
 const modelEnvDefaults={agentModel:config.agentModel,imageModel:config.imageModel,videoModel:config.videoModel};
 let modelCatalog=loadCatalog(dataDir,modelEnvDefaults);
@@ -44,19 +44,28 @@ function publicModels(admin=false){
  const view=catalogView(modelCatalog,{admin});
  return {catalog:view,byKind:Object.fromEntries(['agent','image','video'].map(kind=>[kind,view.models.filter(m=>m.kind===kind&&m.enabled&&m.available)]))};
 }
-async function gatewayModels(){
- check(config.baseUrl&&config.apiKey,503,'tuzi-api 尚未配置');
+async function fetchGatewayModels(route){
+ check(route.base&&route.key,503,'tuzi-api 尚未配置');
  const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),15000);
  try{
-  const response=await fetch(config.baseUrl.replace(/\/$/,'')+'/v1/models',{headers:{Authorization:`Bearer ${config.apiKey}`,'Accept':'application/json'},signal:controller.signal});
+  const response=await fetch(route.base+'/v1/models',{redirect:'error',headers:{Authorization:`Bearer ${route.key}`,'Accept':'application/json'},signal:controller.signal});
   let payload={};try{payload=await response.json();}catch{}
-  check(response.ok,response.status>=500?503:502,payload?.error?.message||'tuzi-api 模型目录请求失败');
+  check(response.ok,response.status>=500?503:502,'tuzi-api 模型目录请求失败，HTTP '+response.status);
   const rows=Array.isArray(payload?.data)?payload.data:Array.isArray(payload)?payload:[];
   const models=rows.map(normalizeModel).filter(Boolean);
   check(models.length>0,502,'tuzi-api 没有返回可用模型');
   return models;
  }catch(error){if(error.name==='AbortError')throw new AppError(504,'获取 tuzi-api 模型超时');throw error;}
  finally{clearTimeout(timer);}
+}
+async function gatewayModels(){
+ const {pairs,dedicatedModels}=routing;
+ if(!pairs.imageTuzi)return fetchGatewayModels(pairs.tuzi);
+ // A missing dedicated model must not silently fall back to the shared pool.
+ const [main,images]=await Promise.all([fetchGatewayModels(pairs.tuzi),fetchGatewayModels(pairs.imageTuzi)]);
+ const scoped=images.filter(m=>m.kind==='image'&&dedicatedModels.has(m.id));
+ check(scoped.length>0,502,'图片专用 tuzi-api 未返回配置的模型');
+ return [...main.filter(m=>!dedicatedModels.has(m.id)),...scoped];
 }
 let museStatus={enabled:false,models:[]},museSync,museChecked=0;
 async function inspectMuse(){
@@ -132,7 +141,7 @@ function jobInput(uid,b){
   }
   return {kind,model:cap.id,prompt,params,projectId:p.id,cost:prices[kind]};
  }
- const route=kind==='image'?imageRoute:routing.pairs.tuzi;
+ const route=kind==='image'?imageRoute(model):routing.pairs.tuzi;
  check(route.fingerprint&&route.key&&model,503,'该能力尚未配置');
  try{ensureSelectable(modelCatalog,kind,model);}catch(error){throw new AppError(400,error.message);}
  if(kind==='image'){
@@ -168,7 +177,7 @@ function jobInput(uid,b){
  }
  return {kind,model,prompt,params,projectId:p.id,cost:prices[kind]};
 }
-function enqueue(uid,inputs,key,expectedCost){const total=inputs.reduce((s,x)=>s+x.cost,0);check(Number.isInteger(expectedCost)&&expectedCost===total,409,'价格已变化，请刷新后确认任务预算');const jobs=store.enqueue(uid,inputs.map(input=>{const provider=routing.provider(input.kind,input.params.provider);return {...input,provider,providerEndpoint:routing.pairs[provider]?.fingerprint};}),key,hash(JSON.stringify(inputs)));worker.pump();return {jobs:safeJobs(jobs.map(j=>store.get('SELECT * FROM jobs WHERE id=?',j.id))),cost:total};}
+function enqueue(uid,inputs,key,expectedCost){const total=inputs.reduce((s,x)=>s+x.cost,0);check(Number.isInteger(expectedCost)&&expectedCost===total,409,'价格已变化，请刷新后确认任务预算');const jobs=store.enqueue(uid,inputs.map(input=>{const provider=routing.provider(input.kind,input.params.provider);return {...input,provider,providerEndpoint:routing.destination(provider,input.kind,input.model)?.fingerprint};}),key,hash(JSON.stringify(inputs)));worker.pump();return {jobs:safeJobs(jobs.map(j=>store.get('SELECT * FROM jobs WHERE id=?',j.id))),cost:total};}
 const validateCanvas=doc=>validateGraph(doc,modelCapabilities(config.imageModel,'image'));
 function saveCanvas(c,doc,version){
  check(version===c.version,409,'画布已在另一窗口修改，请刷新');
@@ -208,7 +217,7 @@ const server=http.createServer(async(req,res)=>{
    if(path==='/api/auth/password'&&method==='POST'){
     const b=await body(req);const old=store.get('SELECT password_hash FROM users WHERE id=?',uid);check(await verifyPassword(string(b.currentPassword,'原密码',128),old.password_hash),403,'原密码不正确');const next=await passwordHash(string(b.password,'新密码',128,10));store.tx(()=>{store.run('UPDATE users SET password_hash=? WHERE id=?',next,uid);store.run('DELETE FROM sessions WHERE user_id=?',uid);});cookie(res,'',0);return json(res,200,{ok:true});
    }
-   if(path==='/api/config'&&method==='GET'){const models=publicModels(false);return json(res,200,{provider:routing.imageProvider,configured:Boolean(imageRoute.fingerprint&&imageRoute.key&&modelCatalog.models.some(m=>m.id===config.imageModel&&m.enabled&&m.available)),imageModel:config.imageModel,agentModel:config.baseUrl&&config.apiKey?config.agentModel:'',videoModel:config.videoModel,referenceVideoModel,...(user.role==='admin'?{gatewayAdminUrl:gatewayAdmin}:{}),models:models.byKind,capabilities:{image:modelCapabilities(config.imageModel,'image'),video:modelCapabilities(config.videoModel,'video')},prices,billingMode:'test',storageLimit:config.storageLimit,version:'0.2.0',registration,signupCredits});}
+   if(path==='/api/config'&&method==='GET'){const models=publicModels(false);return json(res,200,{provider:routing.imageProvider,configured:Boolean(imageRoute(config.imageModel).fingerprint&&imageRoute(config.imageModel).key&&modelCatalog.models.some(m=>m.id===config.imageModel&&m.enabled&&m.available)),imageModel:config.imageModel,agentModel:config.baseUrl&&config.apiKey?config.agentModel:'',videoModel:config.videoModel,referenceVideoModel,...(user.role==='admin'?{gatewayAdminUrl:gatewayAdmin}:{}),models:models.byKind,capabilities:{image:modelCapabilities(config.imageModel,'image'),video:modelCapabilities(config.videoModel,'video')},prices,billingMode:'test',storageLimit:config.storageLimit,version:'0.2.0',registration,signupCredits});}
    if(path==='/api/state'&&method==='GET')return json(res,200,snapshot(uid));
    if(path==='/api/projects'&&method==='POST'){const b=await body(req);check(store.get('SELECT count(*) n FROM projects WHERE user_id=?',uid).n<100,400,'最多 100 个项目');const pid=id();store.run('INSERT INTO projects VALUES(?,?,?,?,?)',pid,uid,string(b.name,'项目名称',80),0,now());return json(res,201,store.owned('projects',uid,pid));}
    let match=path.match(/^\/api\/projects\/([^/]+)$/);

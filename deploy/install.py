@@ -49,10 +49,17 @@ def read_config(path, base):
         raise ValueError('MUSE_IMAGE_PROVIDER 无效')
     if cfg.get('MUSE2_ENABLED', '').lower() in ('true', '1', 'yes', 'on'):
         required.extend(['MUSE2_BASE_URL', 'MUSE2_API_KEY'])
+    dedicated = ['MUSE_IMAGE_TUZI_BASE_URL', 'MUSE_IMAGE_TUZI_API_KEY', 'MUSE_IMAGE_TUZI_MODELS']
+    if any(cfg.get(k) for k in dedicated):
+        required.extend(dedicated)
+        if provider != 'tuzi' or not any(m.strip() for m in cfg.get(dedicated[2], '').split(',')):
+            raise ValueError('图片专用网关需要 tuzi 和有效的 MUSE_IMAGE_TUZI_MODELS')
+        if cfg.get(dedicated[0], '').rstrip('/') == cfg.get('MUSE_NEW_API_BASE_URL', '').rstrip('/'):
+            raise ValueError('图片专用网关地址不能与主网关相同')
     missing = sorted(set(k for k in required if not cfg.get(k))) + alternatives
     if missing:
         raise ValueError('缺少配置 ' + ', '.join(missing))
-    for key in ('MUSE_NEW_API_BASE_URL', 'MUSE2_BASE_URL', 'MUSE_2_BASE_URL', 'MUSE_LEGACY_TUZI_BASE_URL', 'MUSE_GATEWAY_ADMIN_URL'):
+    for key in ('MUSE_NEW_API_BASE_URL', 'MUSE_IMAGE_TUZI_BASE_URL', 'MUSE2_BASE_URL', 'MUSE_2_BASE_URL', 'MUSE_LEGACY_TUZI_BASE_URL', 'MUSE_GATEWAY_ADMIN_URL'):
         if cfg.get(key):
             try:
                 url = urlsplit(cfg[key])

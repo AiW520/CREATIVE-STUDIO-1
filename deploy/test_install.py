@@ -74,6 +74,18 @@ class UpgradeTest(unittest.TestCase):
             mock.start()
             self.addCleanup(mock.stop)
 
+    def test_dedicated_image_gateway_requires_complete_distinct_configuration(self):
+        url = 'MUSE_IMAGE_TUZI_BASE_URL=http://127.0.0.1:13210/\n'
+        models = 'MUSE_IMAGE_TUZI_MODELS=gpt-image-2\n'
+        token = 'MUSE_IMAGE_TUZI_API_KEY=isolated-fixture\n'
+        for extra in (url + models, url + token, token + models,
+                      token + models + 'MUSE_IMAGE_TUZI_BASE_URL=http://127.0.0.1:1/\n'):
+            self.env_path.write_text(self.original + extra)
+            with self.assertRaises(ValueError):
+                install.read_config(self.env_path, self.base)
+        self.env_path.write_text(self.original + url + models + token)
+        self.assertEqual(install.read_config(self.env_path, self.base)['MUSE_IMAGE_TUZI_MODELS'], 'gpt-image-2')
+
     def stop_server(self):
         if self.server:
             self.server.terminate()

@@ -99,3 +99,27 @@ test('Tuzi GPT Image 2 stores base64 generations and sends multipart reference e
   assert.equal(store.user(u.id).held,0);
  }finally{worker.stop();upstream.closeAllConnections();await new Promise(done=>upstream.close(done));store.db.close();await rm(dir,{recursive:true,force:true});}
 });
+
+test('tuzi image pool pins new jobs only and never moves previously accepted work',()=>{
+ const env={MUSE_NEW_API_BASE_URL:'http://localhost:3210',MUSE_NEW_API_KEY:'main',
+  MUSE_IMAGE_TUZI_BASE_URL:'http://localhost:13210/',MUSE_IMAGE_TUZI_API_KEY:'pool',
+  MUSE_IMAGE_TUZI_MODELS:'gpt-image-2'};
+ const routing=jobRouting(env,{configured:false});
+ const shared=routing.pairs.tuzi,pool=routing.pairs.imageTuzi;
+ assert.equal(routing.destination('tuzi','image','gpt-image-2'),pool);
+ for(const [kind,model] of [['image','gpt-image-1'],['video','MiniMax-H3'],['agent','gpt-4o-mini']]){
+  assert.equal(routing.destination('tuzi',kind,model),shared);
+ }
+ const job={kind:'image',provider:'tuzi',model:'gpt-image-2',upstream_id:'accepted',provider_endpoint:shared.fingerprint};
+ assert.equal(routing.resolve(job),shared);
+ job.provider_endpoint=pool.fingerprint;
+ assert.equal(routing.resolve(job),pool);
+ assert.equal(routing.resolve({...job,kind:'video'}),null);
+ const changed=jobRouting({...env,MUSE_IMAGE_TUZI_MODELS:'gpt-image-1'},{configured:false});
+ assert.equal(changed.resolve(job).key,'pool');
+ const moved=jobRouting({...env,MUSE_IMAGE_TUZI_BASE_URL:'https://other.example'},{configured:false});
+ assert.equal(moved.resolve(job),null);
+ assert.throws(()=>jobRouting({...env,MUSE_IMAGE_TUZI_API_KEY:''},{configured:false}));
+ assert.throws(()=>jobRouting({...env,MUSE_IMAGE_TUZI_MODELS:'MiniMax-H3'},{configured:false}));
+ assert.throws(()=>jobRouting({...env,MUSE_IMAGE_TUZI_BASE_URL:env.MUSE_NEW_API_BASE_URL+'/'},{configured:false}));
+});

@@ -28,7 +28,7 @@ test('persistent accounts, jobs, ledger and isolated assets',async t=>{
   res.end(JSON.stringify({data:[{b64_json:png}]}));
  });mock.listen(0,'127.0.0.1');await once(mock,'listening');const upstream=mock.address().port;
  const portServer=http.createServer();portServer.listen(0,'127.0.0.1');await once(portServer,'listening');const port=portServer.address().port;await new Promise(r=>portServer.close(r));const base='http://127.0.0.1:'+port;
- async function start(imageModel='gpt-image-1'){child=spawn(process.execPath,['server.mjs'],{env:{...process.env,MUSE_DATA_DIR:dir,MUSE_API_PORT:String(port),MUSE_BIND:'127.0.0.1',MUSE_ADMIN_USER:'admin',MUSE_ADMIN_PASSWORD:'test-admin-password',MUSE_INITIAL_CREDITS:'1000',MUSE_SIGNUP_CREDITS:'100',MUSE_SIGNUP_PER_IP_DAY:'20',MUSE_NEW_API_BASE_URL:'http://127.0.0.1:'+upstream,MUSE_NEW_API_KEY:'fake-test-key',MUSE_GATEWAY_ADMIN_URL:'https://gateway.example.com/console/channel',MUSE_IMAGE_MODEL:imageModel,MUSE_AGENT_MODEL:'gpt-4o-mini',MUSE_VIDEO_MODEL:'MiniMax-H3',MUSE_POLL_INTERVAL_MS:'10',MUSE_POLL_DEADLINE_MS:'3000',MUSE_UPSTREAM_TIMEOUT_MS:'1000'}});child.stderr.on('data',b=>logs+=b);child.stdout.on('data',b=>logs+=b);for(let i=0;i<100;i++){try{if((await fetch(base+'/healthz')).ok)return;}catch{}if(child.exitCode!==null)throw new Error(logs);await sleep(30);}throw new Error('startup timeout '+logs);}
+ async function start(imageModel='gpt-image-1',extra={}){child=spawn(process.execPath,['server.mjs'],{env:{...process.env,MUSE_DATA_DIR:dir,MUSE_API_PORT:String(port),MUSE_BIND:'127.0.0.1',MUSE_ADMIN_USER:'admin',MUSE_ADMIN_PASSWORD:'test-admin-password',MUSE_INITIAL_CREDITS:'1000',MUSE_SIGNUP_CREDITS:'100',MUSE_SIGNUP_PER_IP_DAY:'20',MUSE_NEW_API_BASE_URL:'http://127.0.0.1:'+upstream,MUSE_NEW_API_KEY:'fake-test-key',MUSE_GATEWAY_ADMIN_URL:'https://gateway.example.com/console/channel',MUSE_IMAGE_MODEL:imageModel,MUSE_AGENT_MODEL:'gpt-4o-mini',MUSE_VIDEO_MODEL:'MiniMax-H3',MUSE_POLL_INTERVAL_MS:'10',MUSE_POLL_DEADLINE_MS:'3000',MUSE_UPSTREAM_TIMEOUT_MS:'1000',...extra}});child.stderr.on('data',b=>logs+=b);child.stdout.on('data',b=>logs+=b);for(let i=0;i<100;i++){try{if((await fetch(base+'/healthz')).ok)return;}catch{}if(child.exitCode!==null)throw new Error(logs);await sleep(30);}throw new Error('startup timeout '+logs);}
  async function stop(signal='SIGTERM'){if(!child||child.exitCode!==null)return;child.kill(signal);await once(child,'exit');}
  async function request(path,{body,cookie,method=body===undefined?'GET':'POST',key,security=true}={}){const r=await fetch(base+'/api'+path,{method,headers:{'content-type':'application/json',...(security?{'X-Muse-Request':'1'}:{}),...(cookie?{cookie}:{}),...(key?{'Idempotency-Key':key}:{})},body:body===undefined?undefined:JSON.stringify(body)});const data=r.headers.get('content-type')?.includes('json')?await r.json():Buffer.from(await r.arrayBuffer());return {status:r.status,data,cookie:r.headers.get('set-cookie')?.split(';')[0]};}
  const register=async username=>{const r=await request('/auth/register',{body:{username,password:'password-for-tests'}});assert.equal(r.status,201,JSON.stringify(r.data));return r.cookie;};
@@ -231,6 +231,52 @@ test('persistent accounts, jobs, ledger and isolated assets',async t=>{
   const before=await state(admin);
   assert.equal((await submitImage({size:'16:9'})).status,400);
   assert.equal((await state(admin)).ledger.length,before.ledger.length);
+ });
+ await t.test('dedicated tuzi image gateway handles a canvas run once and never replays a lost response on shared routes',async()=>{
+  await stop();
+  const calls=[];
+  let finish;
+  const ready=Promise.withResolvers();
+  const pool=http.createServer(async(req,res)=>{
+   assert.equal(req.headers.authorization,'Bearer test-pool');
+   res.setHeader('content-type','application/json');
+   if(req.url==='/v1/models')return res.end(JSON.stringify({data:[{id:'gpt-image-2',owned_by:'studio-pool'},{id:'unlisted-image'}]}));
+   let raw='';for await(const chunk of req)raw+=chunk;
+   calls.push(req.url);
+   assert.equal(JSON.parse(raw).model,'gpt-image-2');
+   if(calls.length===1){
+    finish=()=>res.end(JSON.stringify({data:[{b64_json:png}]}));
+    ready.resolve();
+   }else res.destroy();
+  });
+  pool.listen(0,'127.0.0.1');await once(pool,'listening');
+  try{
+   await start('gpt-image-2',{MUSE_IMAGE_TUZI_BASE_URL:'http://127.0.0.1:'+pool.address().port,
+    MUSE_IMAGE_TUZI_API_KEY:'test-pool',MUSE_IMAGE_TUZI_MODELS:'gpt-image-2',MUSE_UPSTREAM_TIMEOUT_MS:'5000'});
+   const sync=await request('/admin/models/sync',{cookie:admin,body:{}});
+   assert.equal(sync.status,200);
+   assert.equal(sync.data.catalog.models.find(m=>m.id==='gpt-image-2').ownedBy,'studio-pool');
+   assert.ok(!sync.data.catalog.models.some(m=>m.id==='unlisted-image'));
+   const projectId=(await state(admin)).projects[0].id;
+   const document={nodes:[{id:'p',type:'prompt',text:'Blue moon',x:0,y:0},{id:'i',type:'image',model:'gpt-image-2',size:'1024x1024',x:300,y:0}],edges:[{from:'p',to:'i'}]};
+   const canvas=await request('/canvases',{cookie:admin,body:{projectId,name:'Pool',document}});
+   const before=posts,key=randomUUID(),run=()=>request('/canvases/'+canvas.data.id+'/run',{cookie:admin,key,body:{version:1,expectedCost:12}});
+   const first=await run();
+   assert.equal(first.status,202);
+   const id=first.data.jobs[0].id;
+   await Promise.race([ready.promise,sleep(1600)]);
+   assert.equal(calls.length,1);
+   assert.equal((await request('/jobs/'+id,{cookie:admin})).data.status,'running');
+   assert.equal((await run()).data.jobs[0].id,id);
+   finish();
+   const done=await terminal(admin,id);
+   assert.equal(done.status,'succeeded');assert.equal(done.assets.length,1);
+   assert.deepEqual((await state(admin)).ledger.filter(x=>x.job_id===id).map(x=>x.kind).sort(),['capture','hold']);
+   const lost=await request('/jobs',{cookie:admin,key:randomUUID(),body:{kind:'image',projectId,prompt:'lost',model:'gpt-image-2',expectedCost:12}});
+   assert.equal((await terminal(admin,lost.data.jobs[0].id)).status,'uncertain');
+   assert.deepEqual(calls,['/v1/images/generations','/v1/images/generations']);
+   assert.equal(posts,before);
+  }finally{finish?.();pool.closeAllConnections();await new Promise(resolve=>pool.close(resolve));}
  });
  await t.test('suspension and password rotation revoke sessions',async()=>{const uid=(await state(bob)).user.id;await request('/admin/users/'+uid,{cookie:admin,method:'PATCH',body:{disabled:true}});assert.equal((await request('/state',{cookie:bob})).status,401);assert.equal((await request('/auth/login',{body:{username:'bob',password:'password-for-tests'}})).status,401);await request('/auth/password',{cookie:alice,body:{currentPassword:'password-for-tests',password:'changed-password-123'}});assert.equal((await request('/state',{cookie:alice})).status,401);const r=await request('/auth/login',{body:{username:'alice',password:'changed-password-123'}});assert.equal(r.status,200);await request('/auth/logout',{cookie:r.cookie,body:{}});assert.equal((await request('/state',{cookie:r.cookie})).status,401);});
  }finally{await stop();await new Promise(r=>mock.close(r));await rm(dir,{recursive:true,force:true});}

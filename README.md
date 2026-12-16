@@ -81,7 +81,7 @@ MUSE_STUDIO_IMAGE=muse-studio:local MUSE_STUDIO_UID="$(id -u)" MUSE_STUDIO_GID="
 
 - [Studio](http://192.168.1.150:8787/)，沿用现有页面账号。
 - [tuzi-api 渠道管理](http://192.168.1.150:3210/console/channel)，使用 tuzi-api 自身管理员账号登录。
-- Studio 通过 `127.0.0.1:3210` 调用 tuzi-api。文本、图片及视频均已真实验证，导演已自动创建并连接画布节点。视频使用原生 MiniMax 渠道。
+- Studio 的文本、视频及 GPT Image 1 使用主网关 `127.0.0.1:3210`。GPT Image 2 使用 [专用 tuzi-api 双渠道](docs/integration/studio-channel-failover.md)，两套实例单独计量。
 - Studio 镜像由 `/opt/muse-studio/deploy/docker-compose.yml` 运行，数据保存在 `/opt/muse-studio/data`。升级备份和原始验收证据保存在 `/opt/muse-studio/evidence/`。
 - `/opt/muse-studio/.env` 权限为 root-only 0600，含 Studio 专用网关 Key，模型限定为当前使用的型号。容器以运行用户 UID/GID 写入持久化目录。
 - 独立 Muse 路由已关闭。原 `muse-studio.service` 已停用，旧网关和镜像保留用于回滚。
