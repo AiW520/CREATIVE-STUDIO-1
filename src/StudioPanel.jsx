@@ -243,8 +243,8 @@ function Director({draft,submitted,restore,upload,assets,cid,version,dirty,selec
    onPaste={e=>{if(e.clipboardData.files.length){e.preventDefault();attach(Array.from(e.clipboardData.files));}}}>
    {library&&<div className="dc-library" aria-label="选择项目素材">
     <div><strong>当前项目</strong><button type="button" onClick={()=>setLibrary(false)} aria-label="关闭素材选择"><X size={14}/></button></div>
-    {!assets.length&&<p>暂无素材，可从本机上传</p>}
-    <div className="dc-library-grid">{assets.map(a=><button key={a.id} type="button" title={a.name} aria-label={'引用 '+a.name} disabled={attached.some(x=>x.id===a.id)||busy||uploading} onClick={()=>choose(a)}>
+    {!assets.some(a=>!a.mime.startsWith('audio/'))&&<p>暂无图片或视频，可从本机上传</p>}
+    <div className="dc-library-grid">{assets.filter(a=>!a.mime.startsWith('audio/')).map(a=><button key={a.id} type="button" title={a.name} aria-label={'引用 '+a.name} disabled={attached.some(x=>x.id===a.id)||busy||uploading} onClick={()=>choose(a)}>
      {a.mime==='video/mp4'?<video muted preload="metadata" src={a.url+'#t=0.1'}/>:<img loading="lazy" src={a.url} alt=""/>}
      <span>{a.mime==='video/mp4'?'视频':'图片'}</span>
     </button>)}</div>

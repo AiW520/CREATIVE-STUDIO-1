@@ -8,6 +8,7 @@ import StudioCanvas from './StudioCanvas.jsx';
 import Dashboard from './Dashboard.jsx';
 import StudioAtmosphere from './StudioAtmosphere.jsx';
 import StudioBrand from './StudioBrand.jsx';
+import {MediaCopyActions,AssetViewer} from './CanvasOutput.jsx';
 import './studio-theme.css';
 import {AgentWorkspace} from './AgentWorkspace.jsx';
 import './workspace.css';
@@ -51,13 +52,14 @@ function App(){const [state,setState]=useState(null),[config,setConfig]=useState
  useEffect(()=>{if(!state?.jobs.some(j=>['queued','running'].includes(j.status)))return;const t=setInterval(()=>refresh().catch(e=>notify(e.message)),canvasMode?10000:2500);return()=>clearInterval(t);},[canvasMode,state?.jobs.some(j=>['queued','running'].includes(j.status))]);
  async function act(fn,message){setPending(n=>n+1);try{const result=await fn();await refresh();if(message)notify(message);return result;}catch(e){notify(e.message);if(e.status===401)setState(null);throw e;}finally{setPending(n=>n-1);}}
  const action=(fn,message)=>act(fn,message).catch(()=>{});
- async function upload(file){if(!file)return;if(!pid)throw new Error('请先创建项目');if(file.size>20*1024*1024){notify('素材不能超过 20 MB');throw new Error('素材不能超过 20 MB');}const video=file.type==='video/mp4';const b64=await new Promise((yes,no)=>{const r=new FileReader();r.onload=()=>yes(String(r.result).split(',')[1]);r.onerror=no;r.readAsDataURL(file);});return act(()=>api('/assets',{projectId:pid,name:file.name,data:b64,...(video?{kind:'video'}:{})}),'素材已保存');}
+ async function upload(file){if(!file)return;if(!pid)throw new Error('请先创建项目');if(file.size>20*1024*1024){notify('素材不能超过 20 MB');throw new Error('素材不能超过 20 MB');}const kind=file.type==='video/mp4'?'video':file.type.startsWith('audio/')?'audio':'image';const b64=await new Promise((yes,no)=>{const r=new FileReader();r.onload=()=>yes(String(r.result).split(',')[1]);r.onerror=no;r.readAsDataURL(file);});return act(()=>api('/assets',{projectId:pid,name:file.name,data:b64,kind}),'素材已保存');}
  if(loading)return <div className="loading">正在打开工作区…</div>;
  if(!state)return <><Login onLogin={refresh} notify={notify}/>{toast&&<div role="alert" className="toast">{toast}</div>}</>;
  async function sendToCanvas(asset){
   if(!pid||pending)return;
-  const node={id:uid(),type:'asset',assetId:asset.id,title:asset.mime==='video/mp4'?'视频参考':'图片参考',x:48,y:48,fields:{media:asset.mime.split('/')[0]}};
-  action(async()=>{const canvas=await api('/canvases',{projectId:pid,name:asset.name.slice(0,36),document:{nodes:[node],edges:[]}});openCanvas(pid,canvas.id);});
+  const node={id:uid(),type:asset.mime.startsWith('audio/')?'audio':'asset',assetId:asset.id,title:asset.mime==='video/mp4'?'视频参考':asset.mime.startsWith('audio/')?'音频参考':'图片参考',x:48,y:48,fields:{media:asset.mime.split('/')[0]}};
+  const canvas=await action(()=>api('/canvases',{projectId:pid,name:asset.name.slice(0,36),document:{nodes:[node],edges:[]}}),null);
+  if(canvas)openCanvas(pid,canvas.id);
  }
  const assets=state.assets.filter(a=>a.project_id===pid&&!a.deleted),jobs=state.jobs.filter(j=>j.project_id===pid),ctx={state,config,pid,assets,jobs,sendToCanvas,act,action,notify,upload,pending,reference,setReference,setActive,setPid,refresh,openCanvas};
  return <div className={'shell'+(canvasMode?' canvas-mode':'')+(collapsed?' canvas-nav-compact':'')+(active==='工作台'?' studio-home':'')}><aside id="main-nav" className="sidebar" ><StudioBrand/><div className="workspace-label">创作空间</div><div className="nav-list">{nav.map(([name,Icon],index)=><React.Fragment key={name}>{index===6&&<div className="nav-group">项目管理</div>}<button title={name} aria-label={name} key={name} aria-current={name===active?'page':undefined} className={'nav-item '+(name===active?'selected':'')} onClick={()=>name==='无限画布'?openCanvas(pid):setActive(name)}><Icon size={17}/><span>{name}</span></button></React.Fragment>)}</div><div className="sidebar-bottom"><div className="profile"><div className="avatar">{state.user.username[0].toUpperCase()}</div><div><div className="profile-name">{state.user.username}</div><div className="profile-role">{state.user.role==='admin'?'管理员':state.user.role==='operator'?'运营':'个人工作区'}</div></div></div><div className="credits"><div><span>可用测试积分</span><strong>{state.user.credits-state.user.held}</strong></div><small>冻结 {state.user.held} · 总额 {state.user.credits}</small><button onClick={()=>setActive('积分与账单')}>查看账本 <ArrowUpRight size={13}/></button></div></div></aside><main ref={main} className="main"><header className="topbar">
@@ -78,9 +80,9 @@ function JobList({list,updateJob,setReference,setActive,openCanvas,pid,sendToCan
   {j.prompt.length>86?<details className="task-prompt"><summary>{j.prompt.slice(0,86)}… <span>展开全文</span></summary><p>{j.prompt}</p></details>:<p className="task-prompt">{j.prompt}</p>}
   {j.error&&<p className="task-error">{j.error}</p>}
   {j.assets?.map(a=><div className="job-media" key={a.id}>
-   {a.mime.startsWith('video/')?<video controls preload="metadata" src={a.url}/>:<img src={a.url} alt={a.name} loading="lazy"/>}
+   {a.mime.startsWith('audio/')?<audio controls src={a.url}/>:a.mime.startsWith('video/')?<video controls preload="metadata" src={a.url}/>:<img src={a.url} alt={a.name} loading="lazy"/>}
    <div className="actions">
-    <a className="secondary-btn" href={a.downloadUrl} download><Download size={14}/>下载</a>
+    <a className="secondary-btn" href={a.downloadUrl} download><Download size={14}/>下载</a><MediaCopyActions asset={a}/>
     {a.mime.startsWith('image/')&&<Button onClick={()=>{setReference(a.id);setActive('AI 图片');}}>用作参考图</Button>}
     <Button onClick={()=>sendToCanvas(a)}>送入新画布</Button>
    </div>
@@ -91,14 +93,6 @@ function JobList({list,updateJob,setReference,setActive,openCanvas,pid,sendToCan
    {j.canResume&&<Button onClick={()=>updateJob(j.id,'resume').catch(()=>{})}>恢复结果查询</Button>}
   </div>
  </article>)}</div>;
-}
-function AssetPreview({asset,close}){
- const dialog=useRef(null);
- useEffect(()=>{const el=dialog.current;el.showModal();return()=>el.close();},[]);
- return <dialog className="asset-preview" aria-label="图片预览" ref={dialog} onCancel={close} onClick={e=>{if(e.target===e.currentTarget)close();}}>
-  <img src={asset.url} alt={asset.name}/>
-  <div><strong>{asset.name}</strong><a className="secondary-btn" download href={asset.downloadUrl}>下载</a><Button onClick={close}>关闭</Button></div>
- </dialog>;
 }
 // Snapshots contain 200 assets or 100 jobs/ledger rows. Later API pages contain 100 rows.
 function usePages(ctx,resource){
@@ -134,7 +128,7 @@ function Assets(ctx){
  const [kind,setKind]=useState('all'),[query,setQuery]=useState(''),[trash,setTrash]=useState(false);
  const [preview,showPreview]=useState(null);
  const {all,setMore,next}=usePages(ctx,'assets');
- const filtered=all.filter(a=>a.project_id===ctx.pid&&Boolean(a.deleted)===trash&&(kind==='all'||a.mime.startsWith(kind+'/'))&&a.name.toLowerCase().includes(query.toLowerCase()));return <><Title name="资产库" desc="在当前项目查找素材，下载原片或用作下一次创作的参考。"/><div className="asset-toolbar"><select aria-label="素材类型" value={kind} onChange={e=>setKind(e.target.value)}><option value="all">全部素材</option><option value="image">图片</option><option value="video">视频</option></select><input aria-label="搜索资产" placeholder="搜索资产名称…" value={query} onChange={e=>setQuery(e.target.value)}/><Button onClick={()=>setTrash(!trash)}>{trash?'返回资产':'回收站'}</Button><label className="secondary-btn upload-media" tabIndex={0} onKeyDown={e=>{if(e.key==='Enter')e.currentTarget.click();}}><Plus size={15}/>上传素材<input hidden type="file" accept="image/png,image/jpeg,image/webp,video/mp4" onChange={e=>{ctx.upload(e.target.files[0]).catch(()=>{});e.target.value='';}}/></label></div><div className="asset-grid">{filtered.map(a=><div className="asset-card" key={a.id}>{trash?<div className="trash-preview">已移入回收站</div>:a.mime.startsWith('video/')?<video src={a.url} controls preload="metadata"/>:<button className="asset-zoom" aria-label={'放大查看 '+a.name} onClick={()=>showPreview(a)}><img src={a.url} alt={a.name} loading="lazy"/></button>}<div className="asset-body"><h3 title={a.name}>{a.name}</h3><small>{(a.bytes/1024).toFixed(0)} KB · {date(a.created_at)}</small><div className="actions">{!trash&&<a href={a.downloadUrl} download className="secondary-btn">下载</a>}<Button onClick={async()=>{const name=await ask('资产名称',a.name);if(name)ctx.action(async()=>{const updated=await api('/assets/'+a.id,{name},'PATCH');setMore(xs=>xs.map(x=>x.id===a.id?updated:x));});}}>重命名</Button><Button onClick={()=>ctx.action(async()=>{const updated=await api('/assets/'+a.id,{deleted:!trash},'PATCH');setMore(xs=>xs.map(x=>x.id===a.id?updated:x));})}>{trash?'恢复':'移入回收站'}</Button>{!trash&&a.mime.startsWith('image/')&&<Button onClick={()=>{ctx.setReference(a.id);ctx.setActive('AI 图片');}}>编辑 / 变体</Button>}{!trash&&a.mime.startsWith('image/')&&<Button onClick={()=>{ctx.setReference(a.id);ctx.setActive('AI 视频');}}>生成视频</Button>}{!trash&&<Button onClick={()=>ctx.sendToCanvas(a)}>送入新画布</Button>}</div></div></div>)}</div>{preview&&<AssetPreview asset={preview} close={()=>showPreview(null)}/>}{!filtered.length&&<Empty>{query||kind!=='all'?'没有匹配的素材，请调整搜索或类型。':trash?'回收站为空。':'上传图片或 MP4 视频，就能在画布和导演对话中引用。'}</Empty>}{next}<p className="hint">回收站保留原文件并占用存储空间。每个账号空间上限 {(ctx.config.storageLimit/1024**3).toFixed(1)} GB。</p></>}
+const filtered=all.filter(a=>a.project_id===ctx.pid&&Boolean(a.deleted)===trash&&(kind==='all'||a.mime.startsWith(kind+'/'))&&a.name.toLowerCase().includes(query.toLowerCase()));return <><Title name="资产库" desc="在当前项目查找素材，下载原片或用作下一次创作的参考。"/><div className="asset-toolbar"><select aria-label="素材类型" value={kind} onChange={e=>setKind(e.target.value)}><option value="all">全部素材</option><option value="image">图片</option><option value="video">视频</option><option value="audio">音频</option></select><input aria-label="搜索资产名称" placeholder="搜索资产名称…" value={query} onChange={e=>setQuery(e.target.value)}/><Button onClick={()=>setTrash(!trash)}>{trash?'返回资产':'回收站'}</Button><label className="secondary-btn upload-media" tabIndex={0} onKeyDown={e=>{if(e.key==='Enter')e.currentTarget.click();}}><Plus size={15}/>上传素材<input hidden type="file" accept="image/png,image/jpeg,image/webp,video/mp4,audio/mpeg,audio/wav,audio/ogg,audio/flac" onChange={e=>{ctx.upload(e.target.files[0]).catch(()=>{});e.target.value='';}}/></label></div><div className="asset-grid">{filtered.map(a=><div className="asset-card" key={a.id}>{trash?<div className="trash-preview">已移入回收站</div>:a.mime.startsWith('video/')?<video src={a.url} controls preload="metadata"/>:a.mime.startsWith('audio/')?<audio src={a.url} controls/>:<button className="asset-zoom" aria-label={'放大查看 '+a.name} onClick={()=>showPreview(a)}><img src={a.url} alt={a.name} loading="lazy"/></button>}<div className="asset-body"><h3 title={a.name}>{a.name}</h3><small>{(a.bytes/1024).toFixed(0)} KB · {date(a.created_at)}</small><div className="actions">{!trash&&<a href={a.downloadUrl} download className="secondary-btn">下载</a>}{!trash&&<MediaCopyActions asset={a}/>}{!trash&&!a.mime.startsWith('image/')&&<Button onClick={()=>showPreview(a)}>查看原件</Button>}<Button onClick={async()=>{const name=await ask('资产名称',a.name);if(name)ctx.action(async()=>{const updated=await api('/assets/'+a.id,{name},'PATCH');setMore(xs=>xs.map(x=>x.id===a.id?updated:x));});}}>重命名</Button><Button onClick={()=>ctx.action(async()=>{const updated=await api('/assets/'+a.id,{deleted:!trash},'PATCH');setMore(xs=>xs.map(x=>x.id===a.id?updated:x));})}>{trash?'恢复':'移入回收站'}</Button>{!trash&&a.mime.startsWith('image/')&&<Button onClick={()=>{ctx.setReference(a.id);ctx.setActive('AI 图片');}}>编辑 / 变体</Button>}{!trash&&a.mime.startsWith('image/')&&<Button onClick={()=>{ctx.setReference(a.id);ctx.setActive('AI 视频');}}>生成视频</Button>}{!trash&&<Button onClick={()=>ctx.sendToCanvas(a)}>送入新画布</Button>}</div></div></div>)}</div>{preview&&<AssetViewer asset={preview} close={()=>showPreview(null)}/>}{!filtered.length&&<Empty>{query||kind!=='all'?'没有匹配的素材，请调整搜索或类型。':trash?'回收站为空。':'上传图片、MP4 视频或音频，在画布中使用。'}</Empty>}{next}<p className="hint">回收站保留原文件并占用存储空间。每个账号空间上限 {(ctx.config.storageLimit/1024**3).toFixed(1)} GB。</p></>}
 function HistoryPage(ctx){
  const [query,setQuery]=useState(''),[kind,setKind]=useState('all'),[filter,setFilter]=useState('all');
  const {all,older,setMore,next}=usePages(ctx,'jobs');

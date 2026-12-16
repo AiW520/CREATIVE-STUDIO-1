@@ -36,6 +36,11 @@ def read_config(path, base):
                 'MUSE_SECURE_COOKIES', 'MUSE_NEW_API_BASE_URL', 'MUSE_NEW_API_KEY',
                 'MUSE_AGENT_MODEL', 'MUSE_VIDEO_MODEL', 'MUSE_IMAGE_CREDITS',
                 'MUSE_AGENT_CREDITS', 'MUSE_VIDEO_CREDITS']
+    driver = cfg.get('MUSE_STORAGE_DRIVER') or 'local'
+    if driver not in ('local', 's3'):
+        raise ValueError('MUSE_STORAGE_DRIVER 无效')
+    if driver == 's3':
+        required.extend(['MUSE_S3_BUCKET', 'MUSE_S3_ACCESS_KEY_ID', 'MUSE_S3_SECRET_ACCESS_KEY', 'MUSE_S3_REGION'])
     provider = cfg.get('MUSE_IMAGE_PROVIDER') or 'tuzi'
     alternatives = []
     if provider == 'tuzi':
@@ -111,7 +116,7 @@ def release_files(release, modules=None):
     return files
 
 
-def check_database(data):
+def check_database(data, driver=None):
     # With no WAL, a cleanly closed database can be read without creating
     # root-owned sidecars. Never ignore an existing WAL containing newer rows.
     query = '?mode=ro' if (data/'muse.sqlite-wal').exists() else '?mode=ro&immutable=1'
@@ -124,6 +129,10 @@ def check_database(data):
             raise ValueError('未发现已有账号，请核对升级数据目录')
         if db.execute("SELECT 1 FROM jobs WHERE status IN ('running','queued') LIMIT 1").fetchone():
             raise ValueError('有排队或运行中的任务，请排空队列后重试')
+        asset = db.execute("SELECT path, bytes FROM assets WHERE path LIKE 'assets/%' LIMIT 1").fetchone()
+        if asset and driver != 's3':
+            raise ValueError('已有桶内素材，需要 S3 配置')
+        return dict(path=asset[0], bytes=asset[1]) if asset else None
     finally:
         db.close()
 
@@ -148,7 +157,7 @@ def preflight(base, release):
         raise ValueError('请使用独立的新版本目录')
     cfg = read_config(base/'.env', base)
     files = release_files(release)
-    check_database(base/'data')
+    existing = check_database(base/'data', cfg.get('MUSE_STORAGE_DRIVER'))
     image = 'muse-image' if cfg.get('MUSE_IMAGE_PROVIDER') == 'muse2' else cfg['MUSE_IMAGE_MODEL']
     runtime = subprocess.run([NODE, '--input-type=module', '-e', """
         import {modelCapabilities} from './lib/model-capabilities.mjs';
@@ -161,6 +170,13 @@ def preflight(base, release):
     if runtime.returncode:
         raise ValueError({2: 'MUSE_IMAGE_MODEL 未定义图片能力', 3: 'MUSE_VIDEO_MODEL 未定义视频能力'}
                          .get(runtime.returncode, '请检查 Node 22.13+、内置 SQLite 及模型模块'))
+    if cfg.get('MUSE_STORAGE_DRIVER') == 's3':
+        subprocess.run([NODE, '--input-type=module', '-e', '''
+            import {createObjectStorage,verifyStorage} from './lib/object-storage.mjs';
+            const storage=await createObjectStorage();
+            try{await verifyStorage(storage,JSON.parse(process.argv[1]));}
+            finally{storage.close();}
+        ''', json.dumps(existing)], env={'PATH': os.environ['PATH'], **cfg}, cwd=release, check=True, timeout=35)
     for tool in ('ffmpeg', 'ffprobe'):
         if not shutil.which(cfg.get('MUSE_'+tool.upper()) or tool):
             raise ValueError('找不到 ' + tool)
@@ -236,7 +252,7 @@ def locked_upgrade(base, release, unit, backups, check_only):
         systemctl('stop', 'muse-studio')
         stopped = True
         # Check again after stopping to close the window between preflight and backup.
-        check_database(data)
+        check_database(data, read_config(base/'.env', base).get('MUSE_STORAGE_DRIVER'))
         shutil.copytree(data, backup/'data')
         unit_written = True
         shutil.copy2(release/'deploy/muse-studio.service', unit)

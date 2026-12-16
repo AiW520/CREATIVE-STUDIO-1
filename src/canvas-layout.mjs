@@ -1,6 +1,6 @@
 export const W=232,H=200;
 export const generated=n=>n?.type==='image'||n?.type==='video';
-export const nodeHeight=n=>n.frameHeight??(n.type==='asset'?320:n.type==='video'?278:n.type==='image'?222:n.type==='output'?242:H);
+export const nodeHeight=n=>n.frameHeight??(n.type==='asset'?320:n.type==='video'?278:n.type==='audio'?302:n.type==='image'?222:n.type==='output'?242:H);
 export const nodeWidth=n=>n.frameWidth??W;
 
 export function bounds(nodes){

@@ -50,7 +50,7 @@ npm run server
 
 ## 持久化与迁移
 
-`MUSE_DATA_DIR` 内保存 `muse.sqlite`（WAL）和 `assets/`，必须位于 release 目录之外。采用 SQLite 单服务进程和磁盘资产，适用于当前一台测试机；横向扩容需迁移至 PostgreSQL、共享对象存储和分布式队列，不能直接启动多个 worker 共用此数据库。
+`MUSE_DATA_DIR` 内保存 `muse.sqlite`（WAL）和 `assets/`，必须位于 release 目录之外。默认将素材写入本地。测试站使用独立 MinIO 私有桶，SQLite 仍由单个服务进程管理。配置、全量迁移、校验、备份和回退见[对象存储手册](docs/integration/object-storage.md)。请勿让多个 worker 共用此数据库。
 
 Schema v1 创建完整业务表；v2 增加注册限额事件表与索引，既有用户/资产/余额保持不变。v6 扩展角色约束以支持运营，并保留既有账号、会话关联和业务数据。迁移使用事务，重复启动无副作用；新字段有默认值或插入时显式写入。旧版内存任务和演示余额不是可核验账本，不伪造历史消费；首次启动管理员获得有记录的测试额度。`MUSE_ACCESS_USER/PASSWORD` 兼容旧部署的一次性管理员引导。
 
@@ -82,7 +82,7 @@ MUSE_STUDIO_IMAGE=muse-studio:local MUSE_STUDIO_UID="$(id -u)" MUSE_STUDIO_GID="
 - [Studio](http://192.168.1.150:8787/)，沿用现有页面账号。
 - [tuzi-api 渠道管理](http://192.168.1.150:3210/console/channel)，使用 tuzi-api 自身管理员账号登录。
 - Studio 的文本、视频及 GPT Image 1 使用主网关 `127.0.0.1:3210`。GPT Image 2 使用 [专用 tuzi-api 双渠道](docs/integration/studio-channel-failover.md)，两套实例单独计量。
-- Studio 镜像由 `/opt/muse-studio/deploy/docker-compose.yml` 运行，数据保存在 `/opt/muse-studio/data`。升级备份和原始验收证据保存在 `/opt/muse-studio/evidence/`。
+- Studio 镜像由 `/opt/muse-studio/deploy/docker-compose.yml` 运行，数据库保存在 `/opt/muse-studio/data`，素材保存在 `/opt/muse-minio` 下独立服务管理的私有桶。升级备份和原始验收证据保存在 `/opt/muse-studio/evidence/`。
 - `/opt/muse-studio/.env` 权限为 root-only 0600，含 Studio 专用网关 Key，模型限定为当前使用的型号。容器以运行用户 UID/GID 写入持久化目录。
 - 独立 Muse 路由已关闭。原 `muse-studio.service` 已停用，旧网关和镜像保留用于回滚。
 - 原 3229 测试实例保持独立。本次未修改 tuzi-api 源码或数据库结构。

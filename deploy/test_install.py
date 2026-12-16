@@ -131,6 +131,23 @@ class UpgradeTest(unittest.TestCase):
         self.assertFalse(self.backups.exists())
         self.assertFalse(self.calls)
 
+    def test_storage_config_required_before_switch(self):
+        self.env_path.write_text(self.original + 'MUSE_STORAGE_DRIVER=s3\n')
+        with self.assertRaisesRegex(ValueError, 'MUSE_S3_BUCKET'):
+            self.upgrade()
+        self.env_path.write_text(self.original)
+        db = sqlite3.connect(self.data/'muse.sqlite')
+        try:
+            db.execute("INSERT INTO assets(id,user_id,project_id,name,mime,bytes,sha256,path,created_at) "
+                       "SELECT 'a',user_id,id,'test','image/png',42,'hash','assets/a.png','2026' FROM projects LIMIT 1")
+            db.commit()
+            with self.assertRaisesRegex(ValueError, '已有桶内素材'):
+                self.upgrade()
+            self.assertEqual(install.check_database(self.data, 's3'), dict(path='assets/a.png', bytes=42))
+            self.assertFalse(self.calls)
+        finally:
+            db.close()
+
     def test_missing_setting(self):
         self.env_path.write_text(self.original.replace('MUSE_AGENT_MODEL=custom-agent', 'MUSE_AGENT_MODEL=""'))
         with self.assertRaisesRegex(ValueError, 'MUSE_AGENT_MODEL'):

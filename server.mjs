@@ -1,5 +1,5 @@
 import {SEEDANCE} from './lib/seedance.mjs';
-import {attachmentContext,referenceAssets,videoDuration} from './lib/studio-references.mjs';
+import {validateAudio,attachmentContext,referenceAssets,videoDuration} from './lib/studio-references.mjs';
 import {directorContext} from './lib/director.mjs';
 import http from 'node:http';
 import {scrypt as scryptCallback,randomBytes,createHash,timingSafeEqual} from 'node:crypto';
@@ -9,7 +9,9 @@ import {stat,mkdir} from 'node:fs/promises';
 import {createReadStream,existsSync} from 'node:fs';
 import {resolve,join,extname,sep} from 'node:path';
 import {openStore,STUDIO_SCHEMA,AppError,check,id,now} from './lib/db.mjs';
-import {saveMedia,discardMedia,IMAGE_LIMIT} from './lib/media.mjs';
+import {saveMedia,discardMedia,IMAGE_LIMIT,withLocalMedia} from './lib/media.mjs';
+import {serveAsset} from './lib/serve-asset.mjs';
+import {createObjectStorage,verifyStorage} from './lib/object-storage.mjs';
 import {createWorker} from './lib/worker.mjs';
 import {createMuseProvider} from './lib/muse-provider.mjs';
 import {jobRouting} from './lib/job-routing.mjs';
@@ -22,7 +24,8 @@ import {catalogView,ensureSelectable,loadCatalog,mergeModels,normalizeModel,save
 const scrypt=promisify(scryptCallback),hash=s=>createHash('sha256').update(s).digest('hex');
 const integer=(value,fallback,min,max)=>{const n=Number(value??fallback);if(!Number.isSafeInteger(n)||n<min||n>max)throw new Error('Invalid numeric configuration');return n;};
 const dataDir=resolve(process.env.MUSE_DATA_DIR||'./data');
-const config={port:integer(process.env.MUSE_API_PORT,8787,1,65535),baseUrl:(process.env.MUSE_NEW_API_BASE_URL||'').replace(/\/$/,''),apiKey:process.env.MUSE_NEW_API_KEY||'',imageModel:process.env.MUSE_IMAGE_MODEL||'',agentModel:process.env.MUSE_AGENT_MODEL||'',videoModel:process.env.MUSE_VIDEO_MODEL||'',mediaDir:join(dataDir,'assets'),timeout:integer(process.env.MUSE_UPSTREAM_TIMEOUT_MS,120000,100,600000),pollInterval:integer(process.env.MUSE_POLL_INTERVAL_MS,3000,10,30000),pollDeadline:integer(process.env.MUSE_POLL_DEADLINE_MS,1200000,100,3600000),concurrency:integer(process.env.MUSE_CONCURRENCY,2,1,4),storageLimit:integer(process.env.MUSE_STORAGE_LIMIT,1073741824,1000000,100000000000)};
+const objectStorage=await createObjectStorage(process.env);
+const config={port:integer(process.env.MUSE_API_PORT,8787,1,65535),baseUrl:(process.env.MUSE_NEW_API_BASE_URL||'').replace(/\/$/,''),apiKey:process.env.MUSE_NEW_API_KEY||'',imageModel:process.env.MUSE_IMAGE_MODEL||'',agentModel:process.env.MUSE_AGENT_MODEL||'',videoModel:process.env.MUSE_VIDEO_MODEL||'',mediaDir:join(dataDir,'assets'),objectStorage,timeout:integer(process.env.MUSE_UPSTREAM_TIMEOUT_MS,120000,100,600000),pollInterval:integer(process.env.MUSE_POLL_INTERVAL_MS,3000,10,30000),pollDeadline:integer(process.env.MUSE_POLL_DEADLINE_MS,1200000,100,3600000),concurrency:integer(process.env.MUSE_CONCURRENCY,2,1,4),storageLimit:integer(process.env.MUSE_STORAGE_LIMIT,1073741824,1000000,100000000000)};
 const prices={image:integer(process.env.MUSE_IMAGE_CREDITS,12,1,1000000),agent:integer(process.env.MUSE_AGENT_CREDITS,2,1,1000000),video:integer(process.env.MUSE_VIDEO_CREDITS,80,1,1000000)};
 const muse=createMuseProvider(process.env);
 config.muse=muse;
@@ -79,7 +82,11 @@ const staticRoot=resolve(process.env.MUSE_STATIC_ROOT||'./dist');
 // Reproducible archives share timestamps. Two builds can have equal-size HTML
 // pointing at different bundles, so scope validators to this server process.
 const staticGeneration=randomBytes(12).toString('hex');
-const store=openStore(dataDir);await mkdir(config.mediaDir,{recursive:true,mode:0o700});
+const store=openStore(dataDir);
+const existingObject=store.get("SELECT path,bytes FROM assets WHERE path LIKE 'assets/%' LIMIT 1");
+if(objectStorage)await verifyStorage(objectStorage,existingObject);
+else check(!existingObject,500,'已有桶内素材，请配置 S3 或先执行 --to-local');
+await mkdir(config.mediaDir,{recursive:true,mode:0o700});
 async function passwordHash(password){const salt=randomBytes(16).toString('hex');return `${salt}:${(await scrypt(password,salt,64)).toString('hex')}`;}
 async function verifyPassword(password,encoded){const [salt,want]=encoded.split(':');const got=await scrypt(password,salt,64);const expected=Buffer.from(want,'hex');return got.length===expected.length&&timingSafeEqual(got,expected);}
 const dummy=await passwordHash(randomBytes(32).toString('hex'));
@@ -236,11 +243,12 @@ const server=http.createServer(async(req,res)=>{
    }
    if(path==='/api/assets'&&method==='GET'){const offset=Math.max(0,Math.min(100000,Number(url.searchParams.get('offset'))||0));return json(res,200,store.all('SELECT * FROM assets WHERE user_id=? ORDER BY created_at DESC,rowid DESC LIMIT 100 OFFSET ?',uid,offset).map(safeAsset));}
    if(path==='/api/assets'&&method==='POST'){
-    const b=await body(req),p=store.owned('projects',uid,b.projectId);check(!p.archived,409,'项目已归档');check(typeof b.data==='string'&&b.data.length<=IMAGE_LIMIT*1.4&&/^[A-Za-z0-9+/]+={0,2}$/.test(b.data),400,'上传格式不合法');const name=string(b.name,'文件名',100);const kind=b.kind==='video'?'video':'image';
-    const file=await saveMedia(config.mediaDir,Buffer.from(b.data,'base64'),name,kind);
+    const b=await body(req),p=store.owned('projects',uid,b.projectId);check(!p.archived,409,'项目已归档');check(typeof b.data==='string'&&b.data.length<=IMAGE_LIMIT*1.4&&/^[A-Za-z0-9+/]+={0,2}$/.test(b.data),400,'上传格式不合法');const name=string(b.name,'文件名',100);const kind=['image','video','audio'].includes(b.kind)?b.kind:'image';
+    const file=await saveMedia(config.mediaDir,Buffer.from(b.data,'base64'),name,kind,config.objectStorage);
     try{
-     if(kind==='video')await videoDuration(join(config.mediaDir,file.path));
-     store.tx(()=>{const used=store.get('SELECT COALESCE(sum(bytes),0) n FROM assets WHERE user_id=?',uid).n;check(used+file.bytes<=config.storageLimit,413,'资产空间不足');store.run('INSERT INTO assets(id,user_id,project_id,name,mime,bytes,sha256,path,created_at) VALUES(?,?,?,?,?,?,?,?,?)',file.id,uid,p.id,file.name,file.mime,file.bytes,file.sha256,file.path,now());});}catch(e){await discardMedia(config.mediaDir,[file]);throw e;}
+     if(kind==='audio')await withLocalMedia(config.mediaDir,file,config.objectStorage,path=>validateAudio(path,file.mime));
+     if(kind==='video')await withLocalMedia(config.mediaDir,file,config.objectStorage,videoDuration);
+     store.tx(()=>{const used=store.get('SELECT COALESCE(sum(bytes),0) n FROM assets WHERE user_id=?',uid).n;check(used+file.bytes<=config.storageLimit,413,'资产空间不足');store.run('INSERT INTO assets(id,user_id,project_id,name,mime,bytes,sha256,path,created_at) VALUES(?,?,?,?,?,?,?,?,?)',file.id,uid,p.id,file.name,file.mime,file.bytes,file.sha256,file.path,now());});}catch(e){await discardMedia(config.mediaDir,[file],config.objectStorage);throw e;}
     return json(res,201,safeAsset(store.owned('assets',uid,file.id)));
    }
    match=path.match(/^\/api\/assets\/([^/]+)(?:\/(file))?$/);
@@ -250,11 +258,7 @@ const server=http.createServer(async(req,res)=>{
      const waiting=store.get("SELECT 1 FROM jobs WHERE user_id=? AND status IN ('running','queued','uncertain') AND (json_extract(params,'$.assetId')=? OR EXISTS(SELECT 1 FROM json_each(jobs.params,'$.assetIds') WHERE value=?) OR EXISTS(SELECT 1 FROM json_each(jobs.params,'$.generatedRefs') WHERE value=?)) LIMIT 1",uid,a.id,a.id,a.id);
      check(!used&&!waiting,409,'素材仍被画布或任务引用，请先解除引用');
     }if(b.deleted!==undefined)store.run('UPDATE assets SET deleted=? WHERE id=?',b.deleted?1:0,a.id);return json(res,200,safeAsset(store.owned('assets',uid,a.id)));}
-    if(['GET','HEAD'].includes(method)&&match[2]){
-     check(!a.deleted,404,'资产已移入回收站');const filename=join(config.mediaDir,a.path),info=await stat(filename);let start=0,end=info.size-1,status=200;
-     if(req.headers.range){const range=/^bytes=(\d+)-(\d*)$/.exec(req.headers.range);check(range,416,'无效范围');start=Number(range[1]);end=range[2]?Math.min(Number(range[2]),end):end;check(start<=end&&start<info.size,416,'无效范围');status=206;res.setHeader('content-range',`bytes ${start}-${end}/${info.size}`);}
-     res.writeHead(status,{'content-type':a.mime,'content-length':end-start+1,'accept-ranges':'bytes','cache-control':'private, no-store','content-disposition':`${url.searchParams.has('download')?'attachment':'inline'}; filename="${a.id}${extname(a.path)}"`});if(method==='HEAD')return res.end();createReadStream(filename,{start,end}).on('error',()=>res.destroy()).pipe(res);return;
-    }
+    if(['GET','HEAD'].includes(method)&&match[2])return await serveAsset(req,res,a,url.searchParams.has('download'),config);
    }
    if(path==='/api/ledger'&&method==='GET'){const offset=Math.max(0,Math.min(100000,Number(url.searchParams.get('offset'))||0));return json(res,200,store.all('SELECT * FROM ledger WHERE user_id=? ORDER BY rowid DESC LIMIT 100 OFFSET ?',uid,offset));}
    if(path==='/api/canvases'&&method==='POST'){const b=await body(req);store.owned('projects',uid,b.projectId);check(store.get('SELECT count(*) n FROM canvases WHERE user_id=?',uid).n<100,400,'最多 100 张画布');const cid=id(),doc=validateCanvas(b.document||{nodes:[],edges:[]});store.run('INSERT INTO canvases VALUES(?,?,?,?,?,?,?)',cid,uid,b.projectId,string(b.name,'画布名称',80),JSON.stringify(doc),1,now());return json(res,201,{...store.owned('canvases',uid,cid),document:doc});}
@@ -269,7 +273,7 @@ const server=http.createServer(async(req,res)=>{
      }
      return json(res,200,{revisions:store.all('SELECT version,created_at FROM canvas_revisions WHERE canvas_id=? ORDER BY version DESC',c.id),previews:store.all('SELECT version,tools,created_at FROM canvas_tool_audit WHERE canvas_id=? ORDER BY rowid DESC LIMIT 80',c.id)});
     }
-    if(method==='GET'&&match[2]==='film')return await exportFilm(store,c,JSON.parse(c.document),res,config.mediaDir,url.searchParams.get('timeline'));
+    if(method==='GET'&&match[2]==='film')return await exportFilm(store,c,JSON.parse(c.document),res,config.mediaDir,url.searchParams.get('timeline'),config.objectStorage);
     if(method==='PATCH'&&!match[2]){const b=await body(req);return json(res,200,saveCanvas(c,validateCanvas(b.document),b.version));}
     if(method==='GET'&&match[2]==='events'){
      let pending,flushTimer;

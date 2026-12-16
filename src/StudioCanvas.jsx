@@ -8,7 +8,7 @@ import {skillDocument} from '../lib/templates.mjs';
 import DirectorDock from './DirectorDock.jsx';
 import StudioPanel,{templates,templateAvailability} from './StudioPanel.jsx';
 import {W,H,nodeHeight,nodeWidth,bounds,generated,canvasScene,frameScope} from './canvas-layout.mjs';
-import {OutputFrame,AssetViewer,LivePlan} from './CanvasOutput.jsx';
+import {OutputFrame,AssetViewer,LivePlan,MediaCopyActions} from './CanvasOutput.jsx';
 import './studio-canvas.css';
 import './canvas-live.css';
 
@@ -562,9 +562,9 @@ export default function StudioCanvas(ctx){
  },[]);
  async function uploadReference(file,at){
   if(!file||!pid)return;
-  if(!['image/png','image/jpeg','image/webp','video/mp4'].includes(file.type)){notify('仅支持 PNG、JPEG、WebP 图片或 MP4 视频');return;}
+  if(!['image/png','image/jpeg','image/webp','video/mp4','audio/mpeg','audio/wav','audio/x-wav','audio/ogg','audio/flac'].includes(file.type)){notify('仅支持 PNG、JPEG、WebP、MP4、MP3、WAV、OGG 或 FLAC');return;}
   const destination=workingCid.current;
-  try{const a=await upload(file);if(a&&workingCid.current===destination)add('asset',at,{assetId:a.id,title:a.name,fields:{media:a.mime.startsWith('video/')?'video':'image'}});}
+  try{const a=await upload(file);if(a&&workingCid.current===destination)add(a.mime.startsWith('audio/')?'audio':'asset',at,{assetId:a.id,title:a.name,fields:{media:a.mime.split('/')[0]}});}
   catch(e){notify(e.message);}
  }
  async function run(mode,chosen=selected){
@@ -694,7 +694,7 @@ export default function StudioCanvas(ctx){
       <Tool label="添加图片生成节点" icon={ImageIcon} onClick={()=>add('image')}/>
       <Tool label="添加视频生成节点" icon={Video} onClick={()=>add('video')}/>
       <Tool label="上传参考素材" icon={Upload} onClick={()=>fileInput.current?.click()}/>
-      <input type="file" aria-label="上传画布参考素材" hidden ref={fileInput} accept="image/png,image/jpeg,image/webp,video/mp4" onChange={e=>{uploadReference(e.target.files[0]);e.target.value='';}}/>
+      <input type="file" aria-label="上传画布参考素材" hidden ref={fileInput} accept="image/png,image/jpeg,image/webp,video/mp4,audio/mpeg,audio/wav,audio/ogg,audio/flac" onChange={e=>{uploadReference(e.target.files[0]);e.target.value='';}}/>
       <span className="sc-divider"/>
       <Tool label="撤销" icon={Undo2} disabled={!history.current.past.length} onClick={()=>undo()}/>
       <Tool label="重做" icon={Redo2} disabled={!history.current.future.length} onClick={()=>undo(true)}/>
@@ -749,16 +749,16 @@ export default function StudioCanvas(ctx){
          {outputs?<OutputFrame node={node} sources={outputs} latest={latestByNode} displayStatus={displayStatus}
           open={setViewer} busy={busy||Boolean(saveError)} run={id=>run('selected',[id])}
           resume={j=>action(()=>api('/jobs/'+j.id+'/resume',{}),'已恢复查询')}/>:<div className="sc-node-body">
-          {sources(node)&&node.type!=='asset'&&<textarea aria-label={node.type==='prompt'?'节点提示词':'节点内容'} value={node.text||''} placeholder={TITLES[node.type]||'内容'} readOnly={Boolean(node.locked)} maxLength={4000} onChange={e=>update(node.id,{text:e.target.value})}/>}
-          {['asset','character','costume','scene','prop','style','portrait','expression','reference'].includes(node.type)&&<>
-           <select aria-label={node.type==='asset'?'节点参考素材':'节点参考图'} value={node.assetId||''} disabled={Boolean(node.locked)} onChange={e=>update(node.id,{assetId:e.target.value,...(node.type==='asset'?{text:'',fields:{media:assets.find(a=>a.id===e.target.value)?.mime.startsWith('video/')?'video':'image'}}:{})})}>
-            <option value="">{node.type==='asset'?'选择参考素材':'选择参考图'}</option>
+          {sources(node)&&!['audio','asset'].includes(node.type)&&<textarea aria-label={node.type==='prompt'?'节点提示词':'节点内容'} value={node.text||''} placeholder={TITLES[node.type]||'内容'} readOnly={Boolean(node.locked)} maxLength={4000} onChange={e=>update(node.id,{text:e.target.value})}/>}
+          {['asset','audio','character','costume','scene','prop','style','portrait','expression','reference'].includes(node.type)&&<>
+           <select aria-label={node.type==='audio'?'节点音频':node.type==='asset'?'节点参考素材':'节点参考图'} value={node.assetId||''} disabled={Boolean(node.locked)} onChange={e=>update(node.id,{assetId:e.target.value,...(node.type==='asset'?{text:'',fields:{media:assets.find(a=>a.id===e.target.value)?.mime.split('/')[0]||'image'}}:{})})}>
+            <option value="">{node.type==='audio'?'选择音频':node.type==='asset'?'选择参考素材':'选择参考图'}</option>
             {node.assetId&&!reference&&<option value={node.assetId}>已引用素材</option>}
-            {assets.filter(a=>a.mime?.startsWith('image/')||node.type==='asset'&&a.mime==='video/mp4').map(a=><option value={a.id} key={a.id}>{a.name}</option>)}
+            {assets.filter(a=>node.type==='audio'?a.mime.startsWith('audio/'):a.mime?.startsWith('image/')||node.type==='asset'&&a.mime==='video/mp4').map(a=><option value={a.id} key={a.id}>{a.name}</option>)}
            </select>
-           {node.assetId&&<Media asset={reference||{mime:node.fields?.media==='video'?'video/mp4':'image/png',name:'节点参考素材',url:`/api/assets/${encodeURIComponent(node.assetId)}/file`}}/>}
+           {node.assetId&&<Media asset={reference||{mime:node.fields?.media==='video'?'video/mp4':node.type==='audio'||node.fields?.media==='audio'?'audio/mpeg':'image/png',name:'节点参考素材',downloadUrl:'/api/assets/'+encodeURIComponent(node.assetId)+'/file?download=1',url:`/api/assets/${encodeURIComponent(node.assetId)}/file`}}/>}
           </>}
-          {node.type==='asset'&&node.text&&<small>{node.text}</small>}
+          {node.type==='audio'&&reference&&<MediaCopyActions key={reference.id} asset={reference}/>}{['asset','audio'].includes(node.type)&&node.text&&<small>{node.text}</small>}
           {generated(node)&&<><GenerationOptions node={node} hasClip={clipTargets.has(node.id)} config={config} muse={muse} update={patch=>update(node.id,patch)}/><button type="button" className="sc-generate" disabled={busy||!!saveError||['queued','running','blocked','uncertain'].includes(job?.status)}
             onClick={()=>run(job?.status==='succeeded'?'force':'selected',[node.id])}><Play size={13}/>{job?.status==='succeeded'?'重新生成':job&&['queued','running','blocked','uncertain'].includes(job.status)?displayStatus(job):'运行节点'}</button></>}
           {node.type==='output'&&<small>连接图片或视频生成节点以显示结果</small>}

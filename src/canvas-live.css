@@ -33,6 +33,11 @@
 .sc-frame-tools {display:flex;gap:5px;position:absolute;top:8px;right:8px}
 .sc-frame-tools :is(button,a),.sc-viewer :is(button,a) {min-width:28px;height:28px;border-radius:7px;background:#120e20bd;backdrop-filter:blur(10px);border:1px solid #ffffff28}
 .sc-frame-tools :is(button,a):hover,.sc-viewer :is(button,a):hover {background:#443367}
+.sc-copy-toast {position:absolute;right:0;top:34px;white-space:nowrap;padding:4px 7px;border:1px solid #ffffff24;border-radius:6px;background:#151020eb;color:#a6e8cd;font-size:10px}
+.sc-copy-actions {display:inline-flex;align-items:center;gap:6px;flex-wrap:wrap}
+.sc-copy-actions button {display:inline-flex;align-items:center;gap:5px;min-height:29px;padding:0 8px;border:1px solid #6d5a884a;border-radius:7px;background:#221b30;color:inherit;font:inherit;cursor:pointer}
+.sc-copy-actions button:hover {background:#443367}
+.sc-copy-actions small {flex-basis:100%;font-size:10px;color:#91d9bb}
 .sc-frame-state {position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;
  color:#ac9bc9;gap:10px;font-size:12px;background:radial-gradient(ellipse at center,#2b2042 0%,#15111f 90%);padding:10px;text-align:center}
 .sc-frame-state strong {font-weight:500;color:#d7c9ef}
@@ -150,4 +155,18 @@
 @media(prefers-reduced-motion:reduce){
  .sc-sketch .sc-world {transition:none}
  .sc-ghost,.sc-ghost-body i {animation:none}
+}
+.sc-frame-tools .sc-copy-actions {gap:5px;flex-wrap:nowrap}
+.sc-frame-tools .sc-copy-actions button {padding:0;width:28px}
+.sc-frame-tools .sc-copy-toast {pointer-events:none;max-width:185px;white-space:normal;line-height:1.5;min-width:130px}
+.sc-viewer>div {flex-wrap:wrap;align-items:center}
+.sc-viewer .sc-copy-actions button {padding:0 10px}
+.sc-viewer audio,.desk-poster audio,.asset-card audio,.job-media audio {max-width:100%;display:block;margin:auto}
+.asset-card>audio {width:94%;margin:28px auto}
+.sc-media:has(audio) a {position:static;margin:6px 0 0 auto}
+.sc-viewer {overflow:auto}
+@media(max-width:520px){
+ .sc-viewer>div {gap:5px}
+ .sc-viewer :is(a,button),.sc-viewer .sc-copy-actions button {padding:0 6px;font-size:11px}
+ .sc-viewer :is(img,video){max-height:72dvh}
 }

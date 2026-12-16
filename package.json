@@ -16,6 +16,7 @@
     "release:package": "npm run release:check && python3 -B deploy/package_release.py"
   },
   "dependencies": {
+    "@aws-sdk/client-s3": "^3.1191.0",
     "@vitejs/plugin-react": "6.3.1",
     "lucide-react": "1.88.0",
     "react": "19.3.1",
@@ -27,6 +28,7 @@
     "@types/node": "22.20.8",
     "@types/react": "19.3.3",
     "@types/react-dom": "19.3.0",
-    "concurrently": "10.1.0"
+    "concurrently": "10.1.0",
+    "esbuild": "^0.28.2"
   }
 }

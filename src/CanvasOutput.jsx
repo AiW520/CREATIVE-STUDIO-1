@@ -1,6 +1,59 @@
 import {W,bounds} from './canvas-layout.mjs';
 import React,{useRef,useEffect,useState} from 'react';
-import {Check,ChevronLeft,ChevronRight,Download,Expand,Image as ImageIcon,LoaderCircle,Play,Video,X,AlertCircle,Sparkles} from 'lucide-react';
+import {Check,ChevronLeft,ChevronRight,Copy,Link2,Download,Expand,Image as ImageIcon,LoaderCircle,Play,Video,Music2,X,AlertCircle,Sparkles} from 'lucide-react';
+
+export async function copyAssetLink(asset){
+ const value=new URL(asset.url,location.href).href;
+ if(navigator.clipboard?.writeText)try{await navigator.clipboard.writeText(value);return;}catch{}
+ const input=document.createElement('textarea');input.value=value;input.style.position='fixed';input.style.opacity='0';const focus=document.activeElement;(document.querySelector('dialog[open]')||document.body).append(input);input.select();
+ try{if(!document.execCommand('copy'))throw Error('复制链接失败');}finally{input.remove();if(focus instanceof HTMLElement)focus.focus({preventScroll:true});}
+}
+
+async function copyImage(asset){
+ if(!navigator.clipboard?.write||typeof ClipboardItem==='undefined')throw Error('浏览器不支持图片剪贴板');
+ const imageBlob=(async()=>{
+  const response=await fetch(asset.url,{credentials:'same-origin'});
+  if(!response.ok)throw Error('图片读取失败');
+  const blob=await response.blob();
+  if(blob.type==='image/png')return blob;
+  const bitmap=await createImageBitmap(blob);
+  try{
+   const canvas=document.createElement('canvas');canvas.width=bitmap.width;canvas.height=bitmap.height;
+   canvas.getContext('2d').drawImage(bitmap,0,0);
+   return await new Promise((resolve,reject)=>canvas.toBlob(value=>value?resolve(value):reject(Error('图片转换失败')),'image/png'));
+  }finally{bitmap.close();}
+ })();
+ imageBlob.catch(()=>{});
+ await navigator.clipboard.write([new ClipboardItem({'image/png':imageBlob})]);
+}
+
+export async function copyImageOrLink(asset){
+ try{await copyImage(asset);return '图片已复制';}
+ catch{await copyAssetLink(asset);return '暂不支持复制图片，已复制链接';}
+}
+
+export function MediaCopyActions({asset,compact=false}){
+ const [message,setMessage]=useState('');
+ const [busy,setBusy]=useState(false);
+ useEffect(()=>{
+  if(!message)return;
+  const timer=setTimeout(()=>setMessage(''),3000);
+  return ()=>clearTimeout(timer);
+ },[message]);
+ async function copy(image){
+  setMessage('');setBusy(true);
+  try{
+   if(image)setMessage(await copyImageOrLink(asset));
+   else{await copyAssetLink(asset);setMessage('链接已复制 · 需本人登录');}
+  }catch{setMessage('复制失败，请下载原件');}
+  finally{setBusy(false);}
+ }
+ return <span className="sc-copy-actions">
+  <button type="button" disabled={busy} aria-label="复制链接" title="复制链接 · 需本人登录" onClick={()=>copy(false)}><Link2 size={15}/>{!compact&&'复制链接'}</button>
+  {asset.mime.startsWith('image/')&&<button type="button" disabled={busy} aria-label="复制图片" title="复制图片" onClick={()=>copy(true)}><Copy size={15}/>{!compact&&'复制图片'}</button>}
+  {message&&<small role="status" className={compact?'sc-copy-toast':''}>{message}</small>}
+ </span>;
+}
 
 export function Elapsed({since}){
  const [now,setNow]=useState(Date.now);
@@ -13,8 +66,8 @@ export function AssetViewer({asset,close}){
  const ref=useRef(null);
  useEffect(()=>{const el=ref.current;el.showModal();return()=>el.close();},[]);
  return <dialog ref={ref} className="sc-viewer" aria-label="查看原件" onCancel={close} onClick={e=>{if(e.target===ref.current)close();}}>
-  <div><a href={asset.downloadUrl} download><Download size={16}/>下载原件</a><button onClick={close} aria-label="关闭预览"><X size={20}/></button></div>
-  {asset.mime.startsWith('video/')?<video controls autoPlay src={asset.url}/>:<img src={asset.url} alt={asset.name}/>}
+  <div><MediaCopyActions key={asset.id} asset={asset}/><a href={asset.downloadUrl} download><Download size={16}/>下载原件</a><button onClick={close} aria-label="关闭预览"><X size={20}/></button></div>
+  {asset.mime.startsWith('video/')?<video controls autoPlay src={asset.url}/>:asset.mime.startsWith('audio/')?<audio controls autoPlay src={asset.url}/>:<img src={asset.url} alt={asset.name}/>}
  </dialog>;
 }
 
@@ -26,7 +79,8 @@ export function OutputFrame({node,sources,latest,displayStatus,open,run,resume,b
  const [index,setIndex]=useState(0);
  const page=Math.min(index,slides.length-1);
  const {source,job,asset}=slides[page];
- const video=source.type==='video',Icon=video?Video:ImageIcon;
+ const audio=asset?.mime?.startsWith('audio/');
+ const video=source.type==='video'||asset?.mime?.startsWith('video/'),Icon=audio?Music2:video?Video:ImageIcon;
  const pending=job&&['queued','running','blocked'].includes(job.status);
  const label=job?displayStatus(job):'等待运行';
  const [failed,setFailed]=useState('');
@@ -35,14 +89,16 @@ export function OutputFrame({node,sources,latest,displayStatus,open,run,resume,b
   <div className={'sc-screen '+(pending?'is-generating':'')}>
    {asset&&!missing?<>
     {asset.mime.startsWith('video/')?<video src={asset.url} controls playsInline preload="metadata" onError={()=>setFailed(asset.id)}/>:
+     audio?<audio src={asset.url} controls preload="metadata" onError={()=>setFailed(asset.id)}/>:
      <button className="sc-screen-image" aria-label="放大图片" onClick={()=>open(asset)}><img src={asset.url} alt={asset.name} onError={()=>setFailed(asset.id)}/></button>}
     <div className="sc-frame-tools">
+     <MediaCopyActions key={asset.id} asset={asset} compact/>
      <button aria-label="查看原件" title="查看原件" onClick={()=>open(asset)}><Expand size={15}/></button>
      <a href={asset.downloadUrl} aria-label="下载原件" title="下载原件" download><Download size={15}/></a>
     </div>
    </>:<div className="sc-frame-state" role="status">
     {pending?<><div className="sc-pulse"><Icon size={25}/></div><strong>{label}</strong><Elapsed since={job.created_at}/></>:
-     !job?<><Icon size={26}/><strong>{video?'视频':'图片'}将在这里显示</strong><button disabled={busy} onClick={()=>run(source.id)}><Play size={13}/>运行此节点</button></>:
+     !job?<><Icon size={26}/><strong>{audio?'音频':video?'视频':'图片'}将在这里显示</strong><button disabled={busy} onClick={()=>run(source.id)}><Play size={13}/>运行此节点</button></>:
      <><AlertCircle size={22}/><strong>{missing?'预览加载失败':job.status==='succeeded'?'素材已移除':label}</strong>
       {job.error&&<small>{job.error}</small>}
       {job.canResume&&<button onClick={()=>resume(job)}>恢复查询</button>}
