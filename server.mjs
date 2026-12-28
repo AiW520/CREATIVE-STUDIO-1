@@ -16,6 +16,7 @@ import {createWorker} from './lib/worker.mjs';
 import {createMuseProvider} from './lib/muse-provider.mjs';
 import {jobRouting} from './lib/job-routing.mjs';
 import {gatewayAdminUrl} from './lib/gateway-admin.mjs';
+import {channelView,imageChannelPlan,imageMetrics,seedImageChannels} from './lib/channel-registry.mjs';
 import {validateGraph,graphTools,checkUnsupported} from './lib/studio-graph.mjs';
 import {canvasJobs,canvasPlan,canvasStaleIds,digest,runKey} from './lib/studio-runs.mjs';
 import {exportFilm} from './lib/studio-film.mjs';
@@ -83,6 +84,7 @@ const staticRoot=resolve(process.env.MUSE_STATIC_ROOT||'./dist');
 // pointing at different bundles, so scope validators to this server process.
 const staticGeneration=randomBytes(12).toString('hex');
 const store=openStore(dataDir);
+seedImageChannels(store,routing,modelCatalog);
 const existingObject=store.get("SELECT path,bytes FROM assets WHERE path LIKE 'assets/%' LIMIT 1");
 if(objectStorage)await verifyStorage(objectStorage,existingObject);
 else check(!existingObject,500,'已有桶内素材，请配置 S3 或先执行 --to-local');
@@ -184,7 +186,7 @@ function jobInput(uid,b){
  }
  return {kind,model,prompt,params,projectId:p.id,cost:prices[kind]};
 }
-function enqueue(uid,inputs,key,expectedCost){const total=inputs.reduce((s,x)=>s+x.cost,0);check(Number.isInteger(expectedCost)&&expectedCost===total,409,'价格已变化，请刷新后确认任务预算');const jobs=store.enqueue(uid,inputs.map(input=>{const provider=routing.provider(input.kind,input.params.provider);return {...input,provider,providerEndpoint:routing.destination(provider,input.kind,input.model)?.fingerprint};}),key,hash(JSON.stringify(inputs)));worker.pump();return {jobs:safeJobs(jobs.map(j=>store.get('SELECT * FROM jobs WHERE id=?',j.id))),cost:total};}
+function enqueue(uid,inputs,key,expectedCost){const total=inputs.reduce((s,x)=>s+x.cost,0);check(Number.isInteger(expectedCost)&&expectedCost===total,409,'价格已变化，请刷新后确认任务预算');const reserved=new Map();const prepared=inputs.map(input=>{const provider=routing.provider(input.kind,input.params.provider);if(provider==='local')return {...input,provider};const plan=input.kind==='image'&&provider==='tuzi'?imageChannelPlan(store,routing,input.model,reserved):null;check(!plan||plan.primary,503,'没有启用且已配置的匹配图片渠道');const route=plan?.primary?routing.pairs[plan.primary.binding]:routing.destination(provider,input.kind,input.model);check(route?.fingerprint&&route?.key,503,'没有启用且已配置的匹配渠道');return {...input,provider:plan?.primary?.provider||provider,providerEndpoint:route.fingerprint,channelId:plan?.primary?.id,candidates:plan?.candidates?.map(c=>c.id)||[]};});const jobs=store.enqueue(uid,prepared,key,hash(JSON.stringify(inputs)),(jid,item)=>store.bindImageRoute(jid,item));worker.pump();return {jobs:safeJobs(jobs.map(j=>store.get('SELECT * FROM jobs WHERE id=?',j.id))),cost:total};}
 const validateCanvas=doc=>validateGraph(doc,modelCapabilities(config.imageModel,'image'));
 function saveCanvas(c,doc,version){
  check(version===c.version,409,'画布已在另一窗口修改，请刷新');
@@ -416,12 +418,34 @@ const server=http.createServer(async(req,res)=>{
      return json(res,200,{ok:true});
     }
     check(isAdmin,403,'需要管理员权限');
+    if(path==='/api/admin/channels'&&method==='GET')return json(res,200,{suppliers:store.supplierRows(),channels:channelView(store,routing),models:modelCatalog.models.filter(model=>model.kind==='image'&&model.enabled&&model.available&&model.capability).map(model=>model.id),metrics:imageMetrics(store)});
+    if(path==='/api/admin/channels/sync'&&method==='POST'){
+     seedImageChannels(store,routing,modelCatalog);
+     const results=await Promise.all(store.channelRows().map(async channel=>{const route=routing.pairs[channel.binding];if(!route?.base||!route?.key){store.recordChannel(channel.id,false,'服务端地址或密钥未配置');return;}try{await fetchGatewayModels(route);store.recordChannel(channel.id,true);}catch(error){store.recordChannel(channel.id,false,error.message);}}));
+     return json(res,200,{suppliers:store.supplierRows(),channels:channelView(store,routing),models:modelCatalog.models.filter(model=>model.kind==='image'&&model.enabled&&model.available&&model.capability).map(model=>model.id),metrics:imageMetrics(store)});
+    }
+    if(path==='/api/admin/metrics'&&method==='GET')return json(res,200,imageMetrics(store));
+    match=path.match(/^\/api\/admin\/suppliers\/([^/]+)$/);
+    if(match&&method==='PATCH'){const b=await body(req);check(typeof b.enabled==='boolean',400,'供应商状态无效');store.updateSupplier(match[1],b.enabled);return json(res,200,{suppliers:store.supplierRows(),channels:channelView(store,routing)});}
+    match=path.match(/^\/api\/admin\/channels\/([^/]+)$/);
+    if(match&&method==='PATCH'){
+     const b=await body(req),patch={};
+     for(const key of ['enabled','priority','weight','concurrency','cooldown','mode'])if(b[key]!==undefined)patch[key]=b[key];
+     if(patch.enabled!==undefined)check(typeof patch.enabled==='boolean',400,'渠道状态无效');
+     if(patch.priority!==undefined)check(Number.isInteger(patch.priority)&&patch.priority>=0&&patch.priority<=10000,400,'优先级无效');
+     if(patch.weight!==undefined)check(Number.isInteger(patch.weight)&&patch.weight>=1&&patch.weight<=1000,400,'权重无效');
+     if(patch.concurrency!==undefined)check(Number.isInteger(patch.concurrency)&&patch.concurrency>=1&&patch.concurrency<=1000,400,'并发上限无效');
+     if(patch.cooldown!==undefined)check(Number.isInteger(patch.cooldown)&&patch.cooldown>=5&&patch.cooldown<=86400,400,'冷却时间无效');
+     if(patch.mode!==undefined)check(['both','generation','edit'].includes(patch.mode),400,'渠道模式无效');
+     if(b.models!==undefined){check(Array.isArray(b.models)&&b.models.length<=100&&b.models.every(model=>typeof model==='string'&&model.length<=200),400,'模型清单无效');patch.models=b.models;patch.models_locked=1;}
+     const updated=store.updateChannel(match[1],patch);return json(res,200,{updated:channelView(store,routing).find(row=>row.id===updated.id),channels:channelView(store,routing)});
+    }
     if(path==='/api/admin/models'&&method==='GET')return json(res,200,publicModels(true));
     if(path==='/api/admin/models/sync'&&method==='POST'){
      const models=await gatewayModels();
      const existing=new Set(models.map(m=>m.id));
      check(Object.values(modelCatalog.defaults).every(id=>!id||existing.has(id)),502,'tuzi-api Key 未返回当前配置的默认模型，请检查 Key 模型权限');
-     modelCatalog=saveCatalog(dataDir,mergeModels(modelCatalog,models));applyModelDefaults();return json(res,200,{...publicModels(true),synced:models.length});
+     modelCatalog=saveCatalog(dataDir,mergeModels(modelCatalog,models));applyModelDefaults();seedImageChannels(store,routing,modelCatalog);return json(res,200,{...publicModels(true),synced:models.length});
     }
     if(path==='/api/admin/models/test'&&method==='POST'){
      const b=await body(req),models=await gatewayModels(),idValue=string(b.model,'模型',200),found=models.find(m=>m.id===idValue);

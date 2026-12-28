@@ -279,7 +279,7 @@ class UpgradeTest(unittest.TestCase):
     def test_success(self):
         self.upgrade()
         self.assertEqual(self.current.resolve(), self.release)
-        self.assert_data(6)
+        self.assert_data(install.SCHEMA)
         with urlopen(self.url+'/api/auth/options', timeout=3) as response:
             self.assertFalse(json.load(response)['registration'])
         with urlopen(self.url+'/', timeout=3) as response:
@@ -310,9 +310,9 @@ class UpgradeTest(unittest.TestCase):
                 path.write_bytes(tar.extractfile(entry).read())
         self.release = unpacked
         self.upgrade()
-        self.assert_data(6)
+        self.assert_data(install.SCHEMA)
         with urlopen(self.url+'/healthz', timeout=3) as response:
-            self.assertEqual(json.load(response), {'status': 'ok', 'schema': 6})
+            self.assertEqual(json.load(response), {'status': 'ok', 'schema': install.SCHEMA})
 
     def test_changed_entrypoint_with_same_tar_metadata(self):
         index = self.release/'dist/index.html'
@@ -340,7 +340,7 @@ class UpgradeTest(unittest.TestCase):
 
         def fail(*args):
             verify(*args)
-            self.assert_data(6)
+            self.assert_data(install.SCHEMA)
             with self.assertRaises(HTTPError) as error:
                 urlopen(self.url+'/api/auth/options', timeout=3)
             self.assertEqual(error.exception.code, 503)

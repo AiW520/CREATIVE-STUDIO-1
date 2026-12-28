@@ -29,6 +29,8 @@ test('persistent accounts, jobs, ledger and isolated assets',async t=>{
   if(req.url==='/v2/video_generation'){assert.equal(data.model,'MiniMax-H3');assert.equal(data.content[0].type,'text');return res.end(JSON.stringify({task_id:'video-test'}));}
   if(req.url.startsWith('/v2/query/video_generation/')){videoPolls++;return res.end(JSON.stringify({task:{status:'failed',error:{message:'video rejected'}}}));}
   if(req.method==='GET')return res.end(JSON.stringify({status:'succeeded',data:[{b64_json:png}]}));
+  if(data?.prompt==='failover'){res.statusCode=429;return res.end(JSON.stringify({error:{message:'primary rate limited'}}));}
+  if(data?.prompt==='taskid-402'||data?.prompt==='taskid-429'){res.statusCode=data.prompt.endsWith('402')?402:429;return res.end(JSON.stringify({task_id:'provider-task',error:{message:'request state unavailable'}}));}
   if(data?.prompt==='known-fail'){res.statusCode=400;return res.end(JSON.stringify({error:{message:'invalid prompt'}}));}
   if(data?.prompt==='uncertain'){res.statusCode=502;return res.end(JSON.stringify({error:{message:'provider unavailable'}}));}
   if(data?.prompt==='delayed')await sleep(700);
@@ -61,6 +63,21 @@ test('persistent accounts, jobs, ledger and isolated assets',async t=>{
   assert.equal((await request('/admin/models/defaults',{cookie:admin,method:'PATCH',body:{agent:'gpt-4o-mini',image:'gpt-image-1'}})).status,200);
   assert.equal((await request('/admin/models/test',{cookie:admin,body:{model:'gpt-4o-mini'}})).data.ok,true);
   assert.equal((await request('/admin/models/test',{cookie:admin,body:{model:'missing'}})).status,404);
+  const channelList=await request('/admin/channels',{cookie:admin});
+  assert.equal(channelList.status,200,JSON.stringify(channelList.data));
+  assert.ok(channelList.data.channels.length>0);
+  assert.equal(channelList.data.metrics.target,95);
+  assert.equal((await request('/admin/channels',{cookie:alice})).status,403);
+  assert.equal((await request('/admin/metrics',{cookie:alice})).status,403);
+  const channel=channelList.data.channels[0];
+  assert.equal((await request('/admin/channels/'+channel.id,{cookie:admin,method:'PATCH',body:{priority:channel.priority+1}})).status,200);
+  const originalModels=channel.models;
+  assert.equal((await request('/admin/channels/'+channel.id,{cookie:admin,method:'PATCH',body:{models:['gpt-image-1']}})).status,200);
+  assert.equal((await request('/admin/models/sync',{cookie:admin,body:{}})).status,200);
+  assert.deepEqual((await request('/admin/channels',{cookie:admin})).data.channels.find(item=>item.id===channel.id).models,['gpt-image-1']);
+  assert.equal((await request('/admin/channels/'+channel.id,{cookie:admin,method:'PATCH',body:{models:originalModels}})).status,200);
+  assert.equal((await request('/admin/suppliers/'+channel.supplier,{cookie:admin,method:'PATCH',body:{enabled:false}})).status,200);
+  assert.equal((await request('/admin/suppliers/'+channel.supplier,{cookie:admin,method:'PATCH',body:{enabled:true}})).status,200);
  });
  await t.test('director routes to chosen chat model, canvas checks the pinned image model',async()=>{
   const projectId=(await state(admin)).projects[0].id;
@@ -85,6 +102,9 @@ test('persistent accounts, jobs, ledger and isolated assets',async t=>{
   assert.equal((await request('/admin/uncertain',{cookie:operator})).status,200);
   assert.equal((await request('/admin/models',{cookie:operator})).status,403);
   assert.equal((await request('/admin/models/sync',{cookie:operator,body:{}})).status,403);
+  assert.equal((await request('/admin/channels',{cookie:operator})).status,403);
+  assert.equal((await request('/admin/metrics',{cookie:operator})).status,403);
+  assert.equal((await request('/admin/channels/sync',{cookie:operator,body:{}})).status,403);
   const targetCookie=await register('support-member'),targetId=(await state(targetCookie)).user.id;
   assert.equal((await request('/admin/users/'+targetId,{cookie:operator,method:'PATCH',body:{role:'operator'}})).status,403);
   assert.equal((await request('/admin/users/'+targetId+'/credits',{cookie:operator,body:{amount:20,note:'support grant'},key:randomUUID()})).status,200);
@@ -293,7 +313,9 @@ test('persistent accounts, jobs, ledger and isolated assets',async t=>{
    if(calls.length===1){
     finish=()=>res.end(JSON.stringify({data:[{b64_json:png}]}));
     ready.resolve();
-   }else res.destroy();
+   }else if(['taskid-402','taskid-429'].includes(JSON.parse(raw).prompt)){res.statusCode=JSON.parse(raw).prompt.endsWith('402')?402:429;res.end(JSON.stringify({task_id:'provider-task',error:{message:'request state unavailable'}}));}
+   else if(JSON.parse(raw).prompt==='failover')res.end(JSON.stringify({data:[{b64_json:png}]}));
+   else res.destroy();
   });
   pool.listen(0,'127.0.0.1');await once(pool,'listening');
   try{
@@ -322,12 +344,51 @@ test('persistent accounts, jobs, ledger and isolated assets',async t=>{
    assert.equal((await terminal(admin,lost.data.jobs[0].id)).status,'uncertain');
    assert.deepEqual(calls,['/v1/images/generations','/v1/images/generations']);
    assert.equal(posts,before);
+   const channels=(await request('/admin/channels',{cookie:admin})).data.channels;
+   const main=channels.find(channel=>channel.binding==='tuzi'),dedicated=channels.find(channel=>channel.binding==='imageTuzi');
+   assert.ok(main&&dedicated);
+   await request('/admin/channels/'+main.id,{cookie:admin,method:'PATCH',body:{priority:10}});
+   await request('/admin/channels/'+dedicated.id,{cookie:admin,method:'PATCH',body:{priority:20}});
+   const failover=await request('/jobs',{cookie:admin,key:randomUUID(),body:{kind:'image',projectId,prompt:'failover',model:'gpt-image-2',expectedCost:12}});
+   assert.equal(failover.status,202);
+   assert.equal((await terminal(admin,failover.data.jobs[0].id)).status,'succeeded');
+   assert.equal(calls.length,3);
+   assert.equal(calls.at(-1),'/v1/images/generations');
+   assert.ok(captured.some(call=>call.data?.prompt==='failover'));
+   assert.deepEqual((await state(admin)).ledger.filter(entry=>entry.job_id===failover.data.jobs[0].id).map(entry=>entry.kind).sort(),['capture','hold']);
+   for(const status of [402,429]){
+    await stop();
+    const registry=openStore(dir);
+    registry.run('UPDATE image_channels SET failures=0,retry_at=0,health=\'healthy\'');
+    registry.db.close();
+    await start('gpt-image-2',{MUSE_IMAGE_TUZI_BASE_URL:'http://127.0.0.1:'+pool.address().port,MUSE_IMAGE_TUZI_API_KEY:'test-pool',MUSE_IMAGE_TUZI_MODELS:'gpt-image-2',MUSE_UPSTREAM_TIMEOUT_MS:'5000'});
+    const before=posts,backupCalls=calls.length,held=(await state(admin)).user.held;
+    const unknown=await request('/jobs',{cookie:admin,key:randomUUID(),body:{kind:'image',projectId,prompt:'taskid-'+status,model:'gpt-image-2',expectedCost:12}});
+    const task=await terminal(admin,unknown.data.jobs[0].id);
+    assert.equal(task.status,'uncertain');assert.equal(posts,before+1);assert.equal(calls.length,backupCalls);
+    assert.equal((await state(admin)).user.held,held+12);
+    assert.ok(!(await state(admin)).ledger.some(entry=>entry.job_id===task.id&&entry.kind==='release'));
+   }
   }finally{finish?.();pool.closeAllConnections();await new Promise(resolve=>pool.close(resolve));}
  });
  await t.test('suspension and password rotation revoke sessions',async()=>{const uid=(await state(bob)).user.id;await request('/admin/users/'+uid,{cookie:admin,method:'PATCH',body:{disabled:true}});assert.equal((await request('/state',{cookie:bob})).status,401);assert.equal((await request('/auth/login',{body:{username:'bob',password:'password-for-tests'}})).status,401);await request('/auth/password',{cookie:alice,body:{currentPassword:'password-for-tests',password:'changed-password-123'}});assert.equal((await request('/state',{cookie:alice})).status,401);const r=await request('/auth/login',{body:{username:'alice',password:'changed-password-123'}});assert.equal(r.status,200);await request('/auth/logout',{cookie:r.cookie,body:{}});assert.equal((await request('/state',{cookie:r.cookie})).status,401);});
  }finally{await stop();await new Promise(r=>mock.close(r));await rm(dir,{recursive:true,force:true});}
 });
-test('database migrations, append-only ledger and restart safety',async()=>{const dir=await mkdtemp(join(tmpdir(),'muse-db-'));try{let s=openStore(dir);const u=s.createUser('test','hash','member',20);assert.throws(()=>s.run('DELETE FROM ledger'));assert.throws(()=>s.run('UPDATE ledger SET amount=0'));s.db.close();s=openStore(dir);assert.equal(s.user(u.id).credits,20);assert.equal(s.get('PRAGMA user_version').user_version,6);s.db.exec('PRAGMA foreign_keys=OFF; BEGIN IMMEDIATE; CREATE TABLE users_old(id TEXT PRIMARY KEY,username TEXT UNIQUE NOT NULL,password_hash TEXT NOT NULL,role TEXT NOT NULL CHECK(role IN (\'admin\',\'member\')),disabled INTEGER NOT NULL DEFAULT 0,credits INTEGER NOT NULL DEFAULT 0,held INTEGER NOT NULL DEFAULT 0,created_at TEXT NOT NULL,CHECK(credits>=0 AND held>=0 AND held<=credits)); INSERT INTO users_old SELECT * FROM users; DROP TABLE users; ALTER TABLE users_old RENAME TO users; PRAGMA user_version=5; COMMIT;');s.db.close();s=openStore(dir);assert.equal(s.get('PRAGMA user_version').user_version,6);assert.equal(s.user(u.id).credits,20);assert.equal(s.all('PRAGMA foreign_key_check').length,0);s.db.exec('DROP TABLE registration_events; PRAGMA user_version=1;');s.db.close();s=openStore(dir);assert.equal(s.get('PRAGMA user_version').user_version,6);assert.equal(s.user(u.id).credits,20);s.db.exec('PRAGMA user_version=99;');s.db.close();assert.throws(()=>openStore(dir),/数据库版本/);}finally{await rm(dir,{recursive:true,force:true});}});
+test('database migrations, append-only ledger and restart safety',async()=>{const dir=await mkdtemp(join(tmpdir(),'muse-db-'));try{let s=openStore(dir);const u=s.createUser('test','hash','member',20),p=s.get('SELECT id FROM projects WHERE user_id=?',u.id);const [job]=s.enqueue(u.id,[{kind:'image',model:'gpt-image-1',projectId:p.id,prompt:'Legacy image',params:{},cost:12,provider:'tuzi',providerEndpoint:'legacy-route'}],'migration-route','route-hash');
+ assert.throws(()=>s.run('DELETE FROM ledger'));
+ assert.throws(()=>s.run('UPDATE ledger SET amount=0'));s.run('PRAGMA user_version=6');s.db.close();
+ s=openStore(dir);
+ assert.equal(s.user(u.id).credits,20);
+ assert.equal(s.get('PRAGMA user_version').user_version,8);
+ assert.equal(s.get('SELECT historical FROM image_routes WHERE job_id=?',job.id).historical,1);s.db.exec('PRAGMA foreign_keys=OFF; BEGIN IMMEDIATE; CREATE TABLE users_old(id TEXT PRIMARY KEY,username TEXT UNIQUE NOT NULL,password_hash TEXT NOT NULL,role TEXT NOT NULL CHECK(role IN (\'admin\',\'member\')),disabled INTEGER NOT NULL DEFAULT 0,credits INTEGER NOT NULL DEFAULT 0,held INTEGER NOT NULL DEFAULT 0,created_at TEXT NOT NULL,CHECK(credits>=0 AND held>=0 AND held<=credits)); INSERT INTO users_old SELECT id,username,password_hash,CASE WHEN role=\'operator\' THEN \'member\' ELSE role END,disabled,credits,held,created_at FROM users; DROP TABLE users; ALTER TABLE users_old RENAME TO users; PRAGMA user_version=5; COMMIT;');s.db.close();
+ s=openStore(dir);
+ assert.equal(s.get('PRAGMA user_version').user_version,8);
+ assert.equal(s.user(u.id).credits,20);
+ assert.equal(s.all('PRAGMA foreign_key_check').length,0);s.db.exec('DROP TABLE registration_events; PRAGMA user_version=1;');s.db.close();
+ s=openStore(dir);
+ assert.equal(s.get('PRAGMA user_version').user_version,8);
+ assert.equal(s.user(u.id).credits,20);s.db.exec('PRAGMA user_version=99;');s.db.close();
+ assert.throws(()=>openStore(dir),/数据库版本/);}finally{await rm(dir,{recursive:true,force:true});}});
 test('media download refuses private addresses and non-http protocols',async()=>{for(const ip of ['127.0.0.1','10.0.0.1','192.168.1.1','172.16.0.1','169.254.169.254','100.64.1.1','::1','::ffff:127.0.0.1','fc00::1','2001:db8::1'])assert.equal(publicIP(ip),false,ip);assert.equal(publicIP('8.8.8.8'),true);await assert.rejects(download('http://127.0.0.1:12345/test'),/内网/);await assert.rejects(download('file:///etc/passwd'),/不支持/);});
 
 test('registration rate limit is persisted and gifts cannot be duplicated',async()=>{const dir=await mkdtemp(join(tmpdir(),'muse-registration-'));let s;try{s=openStore(dir);const limits={bucket:'network-hash',limit:1,globalLimit:2};s.createUser('one','hash','member',100,limits);assert.throws(()=>s.createUser('two','hash','member',100,limits),/注册过多/);assert.equal(s.get('SELECT count(*) n FROM users').n,1);assert.equal(s.get('SELECT sum(amount) n FROM ledger').n,100);s.db.close();s=openStore(dir);assert.throws(()=>s.createUser('two','hash','member',100,limits),/注册过多/);s.createUser('two','hash','member',100,{...limits,bucket:'second-network'});assert.throws(()=>s.createUser('three','hash','member',100,{...limits,bucket:'third-network'}),/名额已满/);}finally{s?.db.close();await rm(dir,{recursive:true,force:true});}});
